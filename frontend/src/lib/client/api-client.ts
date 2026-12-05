@@ -9,7 +9,8 @@ type JsonRequestInit = Omit<RequestInit, "body" | "method"> &
 
 type AccessTokenProvider = () => string | null;
 
-const defaultApiBaseUrl = "http://localhost:5000/api/v1";
+// const defaultApiBaseUrl = "http://localhost:5000/api/v1";
+const defaultApiBaseUrl = "https://school-management-software-v1-9856.vercel.app";
 let accessTokenProvider: AccessTokenProvider | null = null;
 
 const setAccessTokenProvider = (provider: AccessTokenProvider | null): void => {

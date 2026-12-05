@@ -10,7 +10,9 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "target": "esnext",
-    "types": ["node"],
+    // Node types are referenced from src/app.ts and src/server.ts, not here:
+    // Vercel compiles with these options from another folder, where
+    // "types": ["node"] cannot be found.
     // For nodejs:
     // "lib": ["esnext"],
     // "types": ["node"],

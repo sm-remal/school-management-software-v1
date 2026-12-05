@@ -1,3 +1,5 @@
+/// <reference types="node" />
+/// <reference path="./types/express.d.ts" />
 import type { Server } from "node:http";
 import app from "./app";
 import config from "./config";

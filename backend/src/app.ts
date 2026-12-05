@@ -1,3 +1,5 @@
+/// <reference types="node" />
+/// <reference path="./types/express.d.ts" />
 import cookieParser from "cookie-parser";
 import express, { type Application, type Request, type Response } from "express";
 import cors from "cors";

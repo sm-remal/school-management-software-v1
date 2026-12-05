@@ -1,0 +1,3275 @@
+// =============================================================================
+// School Management System Education Family ERP — Prisma/PostgreSQL schema (v2, reviewed)
+// -----------------------------------------------------------------------------
+// - Centralized DB. Every branch-owned row carries a real FK to Branch.
+// - branchId NULL on a few master/config tables = GLOBAL default (Head Office).
+// - Rules Prisma cannot express (NULL-aware/partial unique indexes, CHECKs,
+//   branch-integrity triggers and audit immutability) live in tracked Prisma
+//   migration SQL. Never keep untracked post-migration scripts.
+// - Items still PENDING client approval are marked "PENDING-CLIENT".
+// =============================================================================
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../generated/prisma"
+  // Load nested relations with SQL joins in one query instead of one query
+  // per relation (performance review 13.5, 2026-11-25: each round trip to the
+  // database costs ~260 ms in development). Outputs were compared with and
+  // without it and were identical.
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ----------------------------------------------------------------------------
+// ENUMS
+// ----------------------------------------------------------------------------
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  DISABLED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum GuardianRelation {
+  FATHER
+  MOTHER
+  GRANDFATHER
+  GRANDMOTHER
+  UNCLE
+  AUNT
+  BROTHER
+  SISTER
+  LEGAL_GUARDIAN
+  OTHER
+}
+
+enum ResidentialStatus {
+  RESIDENT
+  NON_RESIDENT
+  DAY_CARE
+}
+
+enum AdmissionStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  ENROLLED
+  CANCELLED
+}
+
+enum AdmissionSource {
+  OFFLINE
+  ONLINE
+}
+
+enum StudentStatus {
+  ACTIVE
+  INACTIVE
+  GRADUATED
+  TRANSFERRED_WITHIN_ORG
+  LEFT
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  PROMOTED
+  TRANSFER_PENDING
+  TRANSFERRED
+  COMPLETED
+  WITHDRAWN
+}
+
+enum TransferStatus {
+  REQUESTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+
+enum SubjectRole {
+  COMPULSORY
+  OPTIONAL
+  FOURTH
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  LEAVE
+  HALF_DAY
+}
+
+enum ConductGrade {
+  A
+  B
+  C
+  D
+}
+
+enum DayOfWeek {
+  SATURDAY
+  SUNDAY
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+}
+
+enum ExamStatus {
+  DRAFT
+  SCHEDULED
+  ONGOING
+  COMPLETED
+  PUBLISHED
+  CANCELLED
+}
+
+enum MarkStatus {
+  DRAFT
+  SUBMITTED
+  VERIFIED
+  LOCKED
+}
+
+enum ResultStatus {
+  DRAFT
+  VERIFIED
+  PUBLISHED
+  WITHHELD
+}
+
+enum ResultOutcome {
+  PASSED
+  FAILED
+  ABSENT
+  INCOMPLETE
+}
+
+enum FeeInvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+// Phase 8 step 3: a monthly bill or a one-time bill.
+enum FeeInvoiceKind {
+  MONTHLY
+  ONE_TIME
+}
+
+enum InvoiceItemType {
+  FEE
+  DISCOUNT
+  FINE
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REVERSED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  BANK
+  BKASH
+  NAGAD
+  ROCKET
+  CARD
+  CHEQUE
+  OTHER
+}
+
+enum InstallmentStatus {
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+// How often a fee head is billed (Phase 8.1). MONTHLY heads go on every monthly
+// invoice; ONE_TIME heads (admission, session, exam fee) are billed when chosen.
+enum FeeFrequency {
+  MONTHLY
+  ONE_TIME
+}
+
+// Phase 8 step 2: what kind of reduction a student fee discount is.
+enum FeeDiscountKind {
+  DISCOUNT
+  SCHOLARSHIP
+  SIBLING
+  OTHER
+}
+
+enum FeeDiscountStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ConcessionType {
+  FULL_FREE
+  HALF_FREE
+  FIXED_AMOUNT
+  PERCENTAGE
+}
+
+enum VoucherType {
+  PAYMENT
+  RECEIVE
+  JOURNAL
+  CONTRA
+  // A payment whose debit lines are all expense ledgers (step 9b).
+  EXPENSE
+}
+
+enum VoucherStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+  REVERSED
+}
+
+// How a salary component's value is read (Phase 10.1).
+enum SalaryCalculation {
+  FIXED // taka
+  PERCENT_OF_BASIC // percent of the basic salary, rounded to whole taka
+}
+
+// A salary advance (Phase 10.3).
+enum SalaryAdvanceStatus {
+  ACTIVE
+  CLOSED // every instalment deducted or paid back
+  CANCELLED // a wrong entry, before anything was deducted
+}
+
+enum SalaryAdvanceInstalmentStatus {
+  PENDING
+  DEDUCTED // taken from a payroll (step 4)
+  REPAID // paid back with the rest at once
+}
+
+// A payroll line (Phase 10.4).
+enum PayrollLineType {
+  COMPONENT // a salary component
+  ABSENCE // the absence deduction (basic ÷ 30 a day)
+  ADVANCE // an advance instalment
+}
+
+enum PayrollStatus {
+  DRAFT
+  CALCULATED
+  SUBMITTED // sent to Head Office (Phase 10.5)
+  APPROVED
+  FINALIZED
+  PAID
+  CANCELLED
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum DocumentRequestStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  ISSUED
+  CANCELLED
+}
+
+enum MessageChannel {
+  SMS
+  EMAIL
+}
+
+// What a message is about (SMS step 12a). TEST is a message sent by hand to
+// check the setup.
+enum MessageEvent {
+  ABSENCE
+  DUES_REMINDER
+  FEE_RECEIPT
+  RESULT_PUBLISHED
+  LEAVE_DECISION
+  NOTICE
+  SUBSTITUTE
+  TEST
+  // A message written by hand to many people (Bulk SMS, step 12c).
+  BULK
+}
+
+enum MessageStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+enum RecipientType {
+  STUDENT
+  GUARDIAN
+  EMPLOYEE
+  OTHER
+}
+
+enum WalletTxType {
+  TOPUP
+  DEBIT
+  ADJUSTMENT
+}
+
+enum NoticeStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum NoticeType {
+  GENERAL
+  EXAM
+  HOLIDAY
+  FEE_DEADLINE
+  ACADEMIC
+  EVENT
+}
+
+enum NoticeAudience {
+  STUDENTS
+  PARENTS
+  TEACHERS
+  STAFF
+}
+
+enum CmsStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum FileVisibility {
+  PRIVATE
+  PUBLIC
+}
+
+enum FileStatus {
+  ACTIVE
+  QUARANTINED
+  DELETED
+}
+
+enum EmployeeType {
+  TEACHER
+  STAFF
+}
+
+enum EmploymentType {
+  PERMANENT
+  CONTRACTUAL
+  PART_TIME
+  TEMPORARY
+}
+
+enum AccountNature {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum AccountType {
+  CASH
+  BANK
+  RECEIVABLE
+  PAYABLE
+  INCOME
+  EXPENSE
+  OTHER
+}
+
+enum CertificateType {
+  GENERAL
+  ACADEMIC
+  TESTIMONIAL
+  STUDENTSHIP
+  ATTESTATION
+  TRANSFER_CERTIFICATE
+  TRANSCRIPT
+  ID_CARD
+  REPORT_CARD
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ALERT
+}
+
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  FAILED
+}
+
+// ----------------------------------------------------------------------------
+// CORE: ORGANIZATION, BRANCH, USERS, RBAC, SETTINGS
+// ----------------------------------------------------------------------------
+model Organization {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String
+  legalName  String?
+  code       String   @unique
+  email      String?
+  phone      String?
+  website    String?
+  address    String?
+  timezone   String   @default("Asia/Dhaka")
+  currency   String   @default("BDT")
+  // Logo on report cards, admit cards and printed reports (admin uploads it).
+  logoFileId String?  @db.Uuid
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  logo     StoredFile?     @relation("OrganizationLogo", fields: [logoFileId], references: [id], onDelete: Restrict)
+  branches Branch[]
+  settings SystemSetting[]
+}
+
+model Branch {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  code           String       @unique
+  name           String
+  email          String?
+  phone          String?
+  address        String?
+  city           String?
+  isHeadOffice   Boolean      @default(false)
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  // access / settings
+  userAssignments UserBranch[]
+  userRoles       UserRole[]
+  settings        SystemSetting[]
+  integrations    IntegrationConfig[]
+  auditLogs       AuditLog[]
+  files           StoredFile[]
+
+  // people
+  students      Student[]
+  guardians     Guardian[]
+  admissions    Admission[]
+  enrollments   Enrollment[]
+  transfersOut  StudentTransfer[] @relation("TransferFromBranch")
+  transfersIn   StudentTransfer[] @relation("TransferToBranch")
+  studentLeaves StudentLeave[]
+  employees     Employee[]
+  departments   Department[]
+  designations  Designation[]
+  leaveTypes    LeaveType[]
+  leaveRequests LeaveRequest[]
+
+  // academic
+  academicYears      AcademicYear[]
+  classes            Class[]
+  sections           Section[]
+  subjects           Subject[]
+  teacherAssignments TeacherAssignment[]
+  shifts             Shift[]
+  periods            Period[]
+  routines           ClassRoutine[]
+  syllabi            Syllabus[]
+  classNotes         ClassNote[]
+  calendarEvents     CalendarEvent[]
+
+  // attendance
+  studentAttendances  StudentAttendance[]
+  employeeAttendances EmployeeAttendance[]
+
+  // exams
+  examTypes          ExamType[]
+  semesters          Semester[]
+  exams              Exam[]
+  marks              StudentMark[]
+  markHistory        MarkHistory[]
+  gradingScales      GradingScale[]
+  results            StudentResult[]
+  conductGrades      StudentConduct[]
+  annualResults      AnnualResult[]
+  promotionDecisions PromotionDecision[]
+  admitCards         AdmitCard[]
+  examDueWaivers     ExamDueWaiver[]
+  seatPlans          SeatPlan[]
+
+  // fees
+  feeCategories   FeeCategory[]
+  feePolicies     StudentFeePolicy[]
+  feeInvoices     FeeInvoice[]
+  feeFines        FeeFine[]
+  feePayments     FeePayment[]
+  feeAllocations  FeePaymentAllocation[]
+  feeInstallments FeeInstallment[]
+
+  // accounting
+  accounts        Account[]
+  fiscalYears     FiscalYear[]
+  openingBalances OpeningBalance[]
+  vouchers        Voucher[]
+  bankAccounts    BankAccount[]
+
+  // payroll
+  salaryComponents SalaryComponent[]
+  salaryAdvances   SalaryAdvance[]
+  salaryStructures SalaryStructure[]
+  payrollRuns      PayrollRun[]
+  payrollItems     PayrollItem[]
+  salaryPayments   SalaryPayment[]
+
+  // documents / communication / cms
+  documentTemplates DocumentTemplate[]
+  documentRequests  DocumentRequest[]
+  documentIssues    DocumentIssue[]
+  idCards           IdCard[]
+  notices           Notice[]
+  messageTemplates  MessageTemplate[]
+  campaigns         MessageCampaign[]
+  messages          OutboundMessage[]
+  smsWallets        SmsWallet[]
+  cmsPages          CmsPage[]
+  cmsMenus          CmsMenu[]
+  cmsArticles       CmsArticle[]
+  cmsBanners        CmsBanner[]
+  cmsGalleries      CmsGallery[]
+
+  @@index([organizationId, status])
+}
+
+model User {
+  id                 String     @id @default(uuid()) @db.Uuid
+  name               String
+  email              String?    @unique
+  phone              String?    @unique
+  passwordHash       String?
+  status             UserStatus @default(INVITED)
+  emailVerifiedAt    DateTime?
+  phoneVerifiedAt    DateTime?
+  lastLoginAt        DateTime?
+  failedLoginCount   Int        @default(0)
+  lockedUntil        DateTime?
+  passwordChangedAt  DateTime?
+  mustChangePassword Boolean    @default(false)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  // profile links (a login may belong to one employee / student / guardian)
+  employee Employee?
+  student  Student?
+  guardian Guardian?
+
+  branchLinks    UserBranch[]
+  roleLinks      UserRole[]
+  sessions       AuthSession[]
+  passwordResets PasswordResetToken[]
+  notifications  Notification[]
+  auditLogs      AuditLog[]           @relation("AuditActor")
+
+  createdAdmissions        Admission[]           @relation("AdmissionCreatedBy")
+  requestedTransfers       StudentTransfer[]     @relation("TransferRequester")
+  approvedTransfers        StudentTransfer[]     @relation("TransferApprover")
+  closedTransfers          StudentTransfer[]     @relation("TransferCloser")
+  reviewedStudentLeaves    StudentLeave[]        @relation("StudentLeaveReviewer")
+  createdStudentLeaves     StudentLeave[]        @relation("StudentLeaveCreator")
+  recordedStudentAtt       StudentAttendance[]   @relation("StudentAttendanceRecorder")
+  recordedEmployeeAtt      EmployeeAttendance[]  @relation("EmployeeAttendanceRecorder")
+  enteredMarks             StudentMark[]         @relation("MarkEnteredBy")
+  verifiedMarks            StudentMark[]         @relation("MarkVerifiedBy")
+  markChanges              MarkHistory[]         @relation("MarkChangedBy")
+  verifiedResults          StudentResult[]       @relation("ResultVerifiedBy")
+  enteredConduct           StudentConduct[]      @relation("ConductEnteredBy")
+  promotionDecisions       PromotionDecision[]   @relation("PromotionDecidedBy")
+  requestedFeePolicies     StudentFeePolicy[]    @relation("FeePolicyRequester")
+  approvedFeePolicies      StudentFeePolicy[]    @relation("FeePolicyApprover")
+  endedFeePolicies         StudentFeePolicy[]    @relation("FeePolicyEnder")
+  cancelledInvoices        FeeInvoice[]          @relation("InvoiceCanceller")
+  createdInvoices          FeeInvoice[]          @relation("InvoiceCreator")
+  receivedPayments         FeePayment[]          @relation("PaymentReceiver")
+  reversedPayments         FeePayment[]          @relation("PaymentReverser")
+  waivedExamDues           ExamDueWaiver[]       @relation("ExamDueWaiver")
+  withdrawnExamDueWaivers  ExamDueWaiver[]       @relation("ExamDueWaiverWithdrawer")
+  addedFeeFines            FeeFine[]             @relation("FeeFineAddedBy")
+  waivedFeeFines           FeeFine[]             @relation("FeeFineWaivedBy")
+  createdFeeRates          FeeRate[]             @relation("FeeRateCreatedBy")
+  setSalaryValues          SalaryStructureItem[] @relation("SalaryValueCreatedBy")
+  salaryAssignmentsMade    SalaryAssignment[]    @relation("SalaryAssignmentCreatedBy")
+  salaryAdvancesGiven      SalaryAdvance[]       @relation("SalaryAdvanceCreatedBy")
+  salaryAdvancesRepaid     SalaryAdvance[]       @relation("SalaryAdvanceRepaidBy")
+  salaryAdvancesCancelled  SalaryAdvance[]       @relation("SalaryAdvanceCancelledBy")
+  createdVouchers          Voucher[]             @relation("VoucherCreator")
+  postedVouchers           Voucher[]             @relation("VoucherPoster")
+  cancelledVouchers        Voucher[]             @relation("VoucherCanceller")
+  calculatedPayrollRuns    PayrollRun[]          @relation("PayrollCalculator")
+  submittedPayrollRuns     PayrollRun[]          @relation("PayrollSubmitter")
+  returnedPayrollRuns      PayrollRun[]          @relation("PayrollReturner")
+  approvedPayrollRuns      PayrollRun[]          @relation("PayrollApprover")
+  finalizedPayrollRuns     PayrollRun[]          @relation("PayrollFinalizer")
+  paidSalaries             SalaryPayment[]       @relation("SalaryPayer")
+  reversedSalaryPayments   SalaryPayment[]       @relation("SalaryPaymentReverser")
+  reviewedLeaves           LeaveRequest[]        @relation("LeaveReviewer")
+  createdLeaves            LeaveRequest[]        @relation("LeaveCreator")
+  createdNotices           Notice[]              @relation("NoticeCreator")
+  createdClassNotes        ClassNote[]           @relation("ClassNoteCreator")
+  createdSyllabi           Syllabus[]            @relation("SyllabusCreator")
+  createdCampaigns         MessageCampaign[]     @relation("CampaignCreator")
+  createdMessages          OutboundMessage[]     @relation("MessageCreator")
+  uploadedFiles            StoredFile[]          @relation("FileUploader")
+  approvedDocumentRequests DocumentRequest[]     @relation("DocumentApprover")
+  issuedDocuments          DocumentIssue[]       @relation("DocumentIssuer")
+  cancelledDocuments       DocumentIssue[]       @relation("DocumentCanceller")
+  issuedIdCards            IdCard[]              @relation("IdCardIssuer")
+  replacedIdCards          IdCard[]              @relation("IdCardReplacer")
+}
+
+model AuthSession {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @db.Uuid
+  tokenHash       String    @unique
+  ipAddress       String?
+  userAgent       String?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  // All rotations of one login share a family (reuse detection, max lifetime).
+  familyId        String    @db.Uuid
+  familyStartedAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([familyId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  code        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Uuid
+  code        String  @unique
+  module      String
+  action      String
+  description String?
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  id           String @id @default(uuid()) @db.Uuid
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+}
+
+// UserBranch = which branches the user may touch (source of truth for access).
+// UserRole.branchId = role granted within one branch (NULL = global scope).
+// A tracked migration trigger enforces UserRole.branchId ⊆ UserBranch.
+model UserBranch {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  branchId  String   @db.Uuid
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  @@unique([userId, branchId])
+  @@index([branchId])
+}
+
+model UserRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  branchId  String?  @db.Uuid
+  createdAt DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  // NULL branchId (global) uniqueness is enforced by a partial unique index.
+  @@unique([userId, roleId, branchId])
+  @@index([branchId, roleId])
+  @@index([roleId])
+}
+
+model SystemSetting {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  branchId       String?  @db.Uuid // NULL = global default, set = branch override
+  key            String
+  value          Json
+  description    String?
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  branch       Branch?      @relation(fields: [branchId], references: [id])
+
+  @@unique([organizationId, branchId, key])
+  @@index([branchId, key])
+}
+
+// Race-safe numbering (invoice, receipt, voucher, application, card, document...).
+// scope = "ORG" or a branch id; period = "" or e.g. "2026". Increment inside a
+// transaction:  UPDATE ... SET "lastValue" = "lastValue" + 1 RETURNING "lastValue".
+// Numbering FORMAT rules are PENDING-CLIENT.
+model NumberSequence {
+  id        String   @id @default(uuid()) @db.Uuid
+  scope     String
+  key       String
+  period    String   @default("")
+  lastValue Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([scope, key, period])
+}
+
+// ----------------------------------------------------------------------------
+// ACADEMIC SETUP
+// ----------------------------------------------------------------------------
+model AcademicYear {
+  id        String       @id @default(uuid()) @db.Uuid
+  branchId  String       @db.Uuid
+  name      String
+  startDate DateTime     @db.Date
+  endDate   DateTime     @db.Date
+  isCurrent Boolean      @default(false) // one current per branch: partial unique index
+  status    RecordStatus @default(ACTIVE)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  sections           Section[]
+  classSubjects      ClassSubject[]
+  enrollments        Enrollment[]
+  admissions         Admission[]
+  routines           ClassRoutine[]
+  teacherAssignments TeacherAssignment[]
+  syllabi            Syllabus[]
+  semesters          Semester[]
+  exams              Exam[]
+  annualResults      AnnualResult[]
+  examDueWaivers     ExamDueWaiver[]
+  promotionDecisions PromotionDecision[]
+  feeInvoices        FeeInvoice[]
+  idCards            IdCard[]
+
+  @@unique([branchId, name])
+  @@index([branchId, isCurrent])
+}
+
+// Class is a stable per-branch master (Class 1..10). Per-year data lives on
+// Section / ClassSubject / Enrollment. nextClassId drives promotion mapping.
+model Class {
+  id           String       @id @default(uuid()) @db.Uuid
+  branchId     String       @db.Uuid
+  name         String
+  code         String?
+  displayOrder Int          @default(0)
+  nextClassId  String?      @db.Uuid
+  status       RecordStatus @default(ACTIVE)
+
+  branch      Branch  @relation(fields: [branchId], references: [id])
+  nextClass   Class?  @relation("ClassPromotion", fields: [nextClassId], references: [id])
+  prevClasses Class[] @relation("ClassPromotion")
+
+  sections           Section[]
+  subjects           ClassSubject[]
+  enrollments        Enrollment[]
+  admissions         Admission[]
+  routines           ClassRoutine[]
+  syllabi            Syllabus[]
+  classNotes         ClassNote[]
+  exams              Exam[]
+  gradingScales      GradingScale[]
+  annualResults      AnnualResult[]
+  promotionDecisions PromotionDecision[]
+  transfersTarget    StudentTransfer[]   @relation("TransferToClass")
+  feeInvoices        FeeInvoice[]
+
+  @@unique([branchId, name])
+  @@index([branchId, displayOrder])
+}
+
+model Section {
+  id             String       @id @default(uuid()) @db.Uuid
+  branchId       String       @db.Uuid
+  classId        String       @db.Uuid
+  academicYearId String       @db.Uuid
+  name           String
+  code           String?
+  capacity       Int?
+  shiftId        String?      @db.Uuid // academic shift (Morning/Day) — Dues report filter
+  mediumId       String?      @db.Uuid
+  classTeacherId String?      @db.Uuid
+  status         RecordStatus @default(ACTIVE)
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  class        Class        @relation(fields: [classId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+  shift        Shift?       @relation(fields: [shiftId], references: [id])
+  medium       Medium?      @relation(fields: [mediumId], references: [id])
+  classTeacher Employee?    @relation("SectionClassTeacher", fields: [classTeacherId], references: [id])
+
+  enrollments        Enrollment[]
+  routines           ClassRoutine[]
+  classNotes         ClassNote[]
+  teacherAssignments TeacherAssignment[]
+  transfersTarget    StudentTransfer[]   @relation("TransferToSection")
+  conductGrades      StudentConduct[]
+  annualResults      AnnualResult[]
+  feeInvoices        FeeInvoice[]
+
+  @@unique([classId, academicYearId, name])
+  @@index([branchId, academicYearId, classId])
+  @@index([shiftId])
+  @@index([mediumId])
+  @@index([classTeacherId])
+}
+
+model GroupStream {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String
+  code        String       @unique
+  description String?
+  status      RecordStatus @default(ACTIVE)
+
+  enrollments   Enrollment[]
+  admissions    Admission[]
+  gradingScales GradingScale[]
+}
+
+model Medium {
+  id     String       @id @default(uuid()) @db.Uuid
+  name   String
+  code   String       @unique
+  status RecordStatus @default(ACTIVE)
+
+  sections      Section[]
+  admissions    Admission[]
+  gradingScales GradingScale[]
+}
+
+model Subject {
+  id              String       @id @default(uuid()) @db.Uuid
+  branchId        String       @db.Uuid
+  masterSubjectId String?      @db.Uuid
+  name            String
+  code            String
+  abbreviation    String?
+  description     String?
+  isHifz          Boolean      @default(false)
+  status          RecordStatus @default(ACTIVE)
+
+  branch        Branch    @relation(fields: [branchId], references: [id])
+  masterSubject Subject?  @relation("MasterSubject", fields: [masterSubjectId], references: [id])
+  childSubjects Subject[] @relation("MasterSubject")
+
+  classLinks         ClassSubject[]
+  examSubjects       ExamSubject[]
+  marks              StudentMark[]
+  annualSubjects     AnnualSubjectResult[]
+  routines           ClassRoutine[]
+  syllabi            Syllabus[]
+  classNotes         ClassNote[]
+  teacherAssignments TeacherAssignment[]
+
+  @@unique([branchId, code])
+  @@index([branchId, name])
+  @@index([masterSubjectId])
+}
+
+// Per class + academic year subject configuration.
+// CQ/MCQ/Practical split + third/fourth-subject role. Exact grading semantics
+// are PENDING-CLIENT. extraConfig holds screenshot fields not yet defined
+// (e.g. "seat-related fields").
+model ClassSubject {
+  id                 String      @id @default(uuid()) @db.Uuid
+  classId            String      @db.Uuid
+  subjectId          String      @db.Uuid
+  academicYearId     String      @db.Uuid
+  role               SubjectRole @default(COMPULSORY)
+  hasCq              Boolean     @default(true)
+  hasMcq             Boolean     @default(false)
+  hasPractical       Boolean     @default(false)
+  cqFullMarks        Decimal?    @db.Decimal(8, 2)
+  mcqFullMarks       Decimal?    @db.Decimal(8, 2)
+  practicalFullMarks Decimal?    @db.Decimal(8, 2)
+  fullMarks          Decimal?    @db.Decimal(8, 2)
+  passMarks          Decimal?    @db.Decimal(8, 2)
+  extraConfig        Json?
+
+  class        Class        @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject      Subject      @relation(fields: [subjectId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+
+  studentSubjects StudentSubject[]
+
+  @@unique([classId, subjectId, academicYearId])
+  @@index([subjectId])
+  @@index([academicYearId])
+}
+
+// Which optional / 4th subjects a particular enrolled student takes.
+model StudentSubject {
+  id             String      @id @default(uuid()) @db.Uuid
+  enrollmentId   String      @db.Uuid
+  classSubjectId String      @db.Uuid
+  role           SubjectRole @default(OPTIONAL)
+
+  enrollment   Enrollment   @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  classSubject ClassSubject @relation(fields: [classSubjectId], references: [id])
+
+  @@unique([enrollmentId, classSubjectId])
+  @@index([classSubjectId])
+}
+
+model TeacherAssignment {
+  id             String   @id @default(uuid()) @db.Uuid
+  branchId       String   @db.Uuid
+  academicYearId String   @db.Uuid
+  employeeId     String   @db.Uuid
+  sectionId      String   @db.Uuid
+  subjectId      String   @db.Uuid
+  createdAt      DateTime @default(now())
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+  employee     Employee     @relation(fields: [employeeId], references: [id])
+  section      Section      @relation(fields: [sectionId], references: [id])
+  subject      Subject      @relation(fields: [subjectId], references: [id])
+
+  @@unique([academicYearId, employeeId, sectionId, subjectId])
+  @@index([branchId, academicYearId])
+  @@index([employeeId])
+  @@index([sectionId])
+  @@index([subjectId])
+}
+
+// ----------------------------------------------------------------------------
+// STUDENTS
+// ----------------------------------------------------------------------------
+model Guardian {
+  id          String   @id @default(uuid()) @db.Uuid
+  branchId    String   @db.Uuid
+  userId      String?  @unique @db.Uuid // future parent portal
+  name        String
+  phone       String?
+  email       String?
+  occupation  String?
+  nationalId  String? // sensitive: store ciphertext (app-level encryption)
+  address     String?
+  photoFileId String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  user      User?       @relation(fields: [userId], references: [id])
+  photoFile StoredFile? @relation("GuardianPhoto", fields: [photoFileId], references: [id], onDelete: Restrict)
+
+  students StudentGuardian[]
+
+  @@index([branchId, phone])
+}
+
+model Student {
+  id                   String             @id @default(uuid()) @db.Uuid
+  branchId             String             @db.Uuid
+  userId               String?            @unique @db.Uuid // future student portal
+  studentNumber        String
+  admissionNo          String? // permanent admission number (used by TC/ID card)
+  admissionDate        DateTime?          @db.Date
+  firstName            String
+  lastName             String?
+  fullName             String // maintained by service from first/last name
+  fullNameBn           String?
+  residentialStatus    ResidentialStatus?
+  isHifz               Boolean            @default(false)
+  legacyStudentNo      String? // student ID from the previous system (data migration)
+  dateOfBirth          DateTime?          @db.Date
+  gender               Gender?
+  bloodGroup           String?
+  religion             String?
+  nationality          String?
+  nationalId           String? // sensitive: ciphertext
+  birthCertificateNo   String? // sensitive: ciphertext
+  birthCertificateHash String? // keyed lookup hash for duplicate checks (fieldEncryption.ts)
+  phone                String?
+  email                String?
+  presentAddress       String?
+  permanentAddress     String?
+  previousSchool       String?
+  photoFileId          String?            @db.Uuid
+  status               StudentStatus      @default(ACTIVE)
+  joinedAt             DateTime           @default(now())
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  user      User?       @relation(fields: [userId], references: [id])
+  photoFile StoredFile? @relation("StudentPhoto", fields: [photoFileId], references: [id], onDelete: Restrict)
+
+  guardians          StudentGuardian[]
+  enrollments        Enrollment[]
+  admissions         Admission[]
+  transfers          StudentTransfer[]   @relation("TransferStudent")
+  transferredFrom    StudentTransfer?    @relation("TransferToStudent")
+  studentLeaves      StudentLeave[]
+  attendances        StudentAttendance[]
+  feePayments        FeePayment[]
+  feePolicies        StudentFeePolicy[]
+  marks              StudentMark[]
+  results            StudentResult[]
+  conductGrades      StudentConduct[]
+  annualResults      AnnualResult[]
+  feeInvoices        FeeInvoice[]
+  promotionDecisions PromotionDecision[]
+  admitCards         AdmitCard[]
+  examDueWaivers     ExamDueWaiver[]
+  documentRequests   DocumentRequest[]
+  idCards            IdCard[]
+
+  @@unique([branchId, studentNumber])
+  @@unique([branchId, admissionNo])
+  @@unique([branchId, legacyStudentNo])
+  @@unique([branchId, birthCertificateHash])
+  @@index([branchId, fullName])
+  @@index([branchId, status])
+  @@index([branchId, phone])
+}
+
+model StudentGuardian {
+  id          String           @id @default(uuid()) @db.Uuid
+  studentId   String           @db.Uuid
+  guardianId  String           @db.Uuid
+  relation    GuardianRelation @default(OTHER)
+  isPrimary   Boolean          @default(false)
+  isEmergency Boolean          @default(false)
+
+  student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  guardian Guardian @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, guardianId])
+  @@index([guardianId])
+}
+
+model Admission {
+  id                   String             @id @default(uuid()) @db.Uuid
+  branchId             String             @db.Uuid
+  applicationNo        String
+  source               AdmissionSource    @default(OFFLINE)
+  applicantName        String
+  applicantNameBn      String?
+  birthCertificateNo   String? // sensitive: ciphertext (fieldEncryption.ts)
+  birthCertificateHash String? // keyed lookup hash for duplicate checks
+  dateOfBirth          DateTime?          @db.Date
+  gender               Gender?
+  phone                String?
+  email                String?
+  fatherName           String?
+  fatherPhone          String?
+  motherName           String?
+  motherPhone          String?
+  guardianName         String?
+  guardianPhone        String?
+  guardianRelation     GuardianRelation?
+  residentialStatus    ResidentialStatus?
+  isHifz               Boolean            @default(false)
+  documentChecklist    String[]           @default([])
+  presentAddress       String?
+  previousSchool       String?
+  appliedClassId       String?            @db.Uuid
+  appliedGroupStreamId String?            @db.Uuid
+  mediumId             String?            @db.Uuid
+  academicYearId       String?            @db.Uuid
+  formData             Json? // full online form snapshot (workflow PENDING-CLIENT)
+  status               AdmissionStatus    @default(DRAFT)
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewRemarks        String?
+  studentId            String?            @db.Uuid
+  createdById          String?            @db.Uuid
+  photoFileId          String?            @db.Uuid // applicant photo; moved to the student on enrollment
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  appliedClass Class?        @relation(fields: [appliedClassId], references: [id])
+  groupStream  GroupStream?  @relation(fields: [appliedGroupStreamId], references: [id])
+  medium       Medium?       @relation(fields: [mediumId], references: [id])
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id])
+  student      Student?      @relation(fields: [studentId], references: [id])
+  createdBy    User?         @relation("AdmissionCreatedBy", fields: [createdById], references: [id])
+  photoFile    StoredFile?   @relation("AdmissionPhoto", fields: [photoFileId], references: [id], onDelete: Restrict)
+
+  documents AdmissionDocument[]
+
+  @@unique([branchId, applicationNo])
+  @@index([branchId, status, createdAt])
+  @@index([branchId, birthCertificateHash])
+  @@index([studentId])
+  @@index([appliedClassId])
+  @@index([photoFileId])
+}
+
+model AdmissionDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  admissionId  String   @db.Uuid
+  fileId       String   @db.Uuid
+  documentType String
+  createdAt    DateTime @default(now())
+
+  admission Admission  @relation(fields: [admissionId], references: [id], onDelete: Cascade)
+  file      StoredFile @relation("AdmissionDocFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([admissionId])
+  @@index([fileId])
+}
+
+model Enrollment {
+  id                   String           @id @default(uuid()) @db.Uuid
+  branchId             String           @db.Uuid
+  studentId            String           @db.Uuid
+  academicYearId       String           @db.Uuid
+  classId              String           @db.Uuid
+  sectionId            String?          @db.Uuid
+  groupStreamId        String?          @db.Uuid // stream changes by year/class, so it lives here
+  rollNumber           String?
+  previousEnrollmentId String?          @db.Uuid
+  status               EnrollmentStatus @default(ACTIVE)
+  startDate            DateTime         @db.Date
+  endDate              DateTime?        @db.Date
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  branch             Branch       @relation(fields: [branchId], references: [id])
+  student            Student      @relation(fields: [studentId], references: [id])
+  academicYear       AcademicYear @relation(fields: [academicYearId], references: [id])
+  class              Class        @relation(fields: [classId], references: [id])
+  section            Section?     @relation(fields: [sectionId], references: [id])
+  groupStream        GroupStream? @relation(fields: [groupStreamId], references: [id])
+  previousEnrollment Enrollment?  @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id])
+  nextEnrollments    Enrollment[] @relation("EnrollmentChain")
+
+  subjects      StudentSubject[]
+  attendances   StudentAttendance[]
+  transfersFrom StudentTransfer[]   @relation("TransferFromEnrollment")
+  transfersTo   StudentTransfer[]   @relation("TransferToEnrollment")
+
+  // One ACTIVE enrollment per student: partial unique index in migration SQL.
+  @@unique([sectionId, academicYearId, rollNumber])
+  @@index([branchId, academicYearId, classId, sectionId])
+  @@index([studentId, status])
+  @@index([sectionId])
+  @@index([classId])
+  @@index([groupStreamId])
+}
+
+model StudentTransfer {
+  id               String         @id @default(uuid()) @db.Uuid
+  studentId        String         @db.Uuid
+  fromBranchId     String         @db.Uuid
+  toBranchId       String         @db.Uuid
+  fromEnrollmentId String?        @db.Uuid
+  toEnrollmentId   String?        @db.Uuid
+  toClassId        String?        @db.Uuid
+  toSectionId      String?        @db.Uuid
+  status           TransferStatus @default(REQUESTED)
+  reason           String?
+  requestedById    String         @db.Uuid
+  approvedById     String?        @db.Uuid
+  requestedAt      DateTime       @default(now())
+  approvedAt       DateTime?
+  completedAt      DateTime?
+  remarks          String?
+  // Transfers and TC (client decision 30): the day the student moves, the TC
+  // the old branch issued, the student record made in the new branch, and why
+  // a transfer was rejected or cancelled.
+  effectiveDate    DateTime?      @db.Date
+  tcIssueId        String?        @unique @db.Uuid
+  toStudentId      String?        @unique @db.Uuid
+  closedAt         DateTime?
+  closedById       String?        @db.Uuid
+  closedReason     String?
+
+  student        Student        @relation("TransferStudent", fields: [studentId], references: [id])
+  toStudent      Student?       @relation("TransferToStudent", fields: [toStudentId], references: [id], onDelete: Restrict)
+  tcIssue        DocumentIssue? @relation("TransferCertificate", fields: [tcIssueId], references: [id], onDelete: Restrict)
+  closedBy       User?          @relation("TransferCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  fromBranch     Branch         @relation("TransferFromBranch", fields: [fromBranchId], references: [id])
+  toBranch       Branch         @relation("TransferToBranch", fields: [toBranchId], references: [id])
+  fromEnrollment Enrollment?    @relation("TransferFromEnrollment", fields: [fromEnrollmentId], references: [id])
+  toEnrollment   Enrollment?    @relation("TransferToEnrollment", fields: [toEnrollmentId], references: [id])
+  toClass        Class?         @relation("TransferToClass", fields: [toClassId], references: [id])
+  toSection      Section?       @relation("TransferToSection", fields: [toSectionId], references: [id])
+  requestedBy    User           @relation("TransferRequester", fields: [requestedById], references: [id])
+  approvedBy     User?          @relation("TransferApprover", fields: [approvedById], references: [id])
+
+  // One open transfer per student: partial unique index in migration SQL.
+  @@index([studentId, status])
+  @@index([fromBranchId, toBranchId])
+  @@index([toBranchId, status])
+}
+
+model StudentLeave {
+  id            String      @id @default(uuid()) @db.Uuid
+  studentId     String      @db.Uuid
+  branchId      String      @db.Uuid
+  fromDate      DateTime    @db.Date
+  toDate        DateTime    @db.Date
+  days          Int // school days in the range when requested (Fridays/holidays excluded)
+  reason        String
+  requestedBy   String? // who asked, e.g. "Father, by phone"
+  status        LeaveStatus @default(PENDING)
+  createdById   String?     @db.Uuid
+  reviewedById  String?     @db.Uuid
+  reviewedAt    DateTime?
+  reviewRemarks String?
+  createdAt     DateTime    @default(now())
+
+  student    Student @relation(fields: [studentId], references: [id])
+  branch     Branch  @relation(fields: [branchId], references: [id])
+  createdBy  User?   @relation("StudentLeaveCreator", fields: [createdById], references: [id])
+  reviewedBy User?   @relation("StudentLeaveReviewer", fields: [reviewedById], references: [id])
+
+  @@index([branchId, fromDate, status])
+  @@index([studentId])
+}
+
+// ----------------------------------------------------------------------------
+// EMPLOYEES, SHIFTS, CALENDAR, ATTENDANCE
+// ----------------------------------------------------------------------------
+model Department {
+  id       String       @id @default(uuid()) @db.Uuid
+  branchId String?      @db.Uuid // NULL = global
+  name     String
+  status   RecordStatus @default(ACTIVE)
+
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  employees Employee[]
+
+  @@index([branchId])
+}
+
+model Designation {
+  id       String       @id @default(uuid()) @db.Uuid
+  branchId String?      @db.Uuid // NULL = global
+  name     String
+  status   RecordStatus @default(ACTIVE)
+
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  employees Employee[]
+
+  @@index([branchId])
+}
+
+model Shift {
+  id               String       @id @default(uuid()) @db.Uuid
+  branchId         String       @db.Uuid
+  name             String
+  code             String
+  workingDays      DayOfWeek[]  @default([])
+  offDays          DayOfWeek[]  @default([])
+  startTime        String? // "HH:mm" (database CHECK constraint)
+  endTime          String?
+  lateAfter        String?
+  earlyLeaveBefore String?
+  status           RecordStatus @default(ACTIVE)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  employees           Employee[]
+  sections            Section[]
+  employeeAttendances EmployeeAttendance[]
+
+  @@unique([branchId, code])
+}
+
+model Employee {
+  id              String          @id @default(uuid()) @db.Uuid
+  branchId        String          @db.Uuid
+  userId          String?         @unique @db.Uuid
+  employeeNo      String
+  firstName       String
+  lastName        String?
+  fullName        String
+  employeeType    EmployeeType
+  employmentType  EmploymentType?
+  departmentId    String?         @db.Uuid
+  designationId   String?         @db.Uuid
+  shiftId         String?         @db.Uuid
+  phone           String?
+  email           String?
+  dateOfBirth     DateTime?       @db.Date
+  gender          Gender?
+  bloodGroup      String?
+  nationalId      String? // sensitive: ciphertext
+  // Keyed lookup hash of the NID (fieldEncryption.ts): one NID per employee.
+  nationalIdHash  String?         @unique
+  address         String?
+  joiningDate     DateTime?       @db.Date
+  leavingDate     DateTime?       @db.Date
+  bankName        String? // bank payslip output (format PENDING-CLIENT)
+  bankBranchName  String?
+  bankAccountName String?
+  bankAccountNo   String? // sensitive: ciphertext
+  status          RecordStatus    @default(ACTIVE)
+  photoFileId     String?         @db.Uuid
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  branch      Branch       @relation(fields: [branchId], references: [id])
+  user        User?        @relation(fields: [userId], references: [id])
+  department  Department?  @relation(fields: [departmentId], references: [id])
+  designation Designation? @relation(fields: [designationId], references: [id])
+  shift       Shift?       @relation(fields: [shiftId], references: [id])
+  photoFile   StoredFile?  @relation("EmployeePhoto", fields: [photoFileId], references: [id], onDelete: Restrict)
+
+  teacherProfile       TeacherProfile?
+  attendances          EmployeeAttendance[]
+  salaryAssignments    SalaryAssignment[]
+  salaryAdvances       SalaryAdvance[]
+  payrollItems         PayrollItem[]
+  leaveRequests        LeaveRequest[]
+  classTeacherSections Section[]            @relation("SectionClassTeacher")
+  teacherAssignments   TeacherAssignment[]
+  routines             ClassRoutine[]       @relation("RoutineTeacher")
+  substitutedRoutines  ClassRoutine[]       @relation("RoutineSubstituteFor")
+  idCards              IdCard[]
+
+  @@unique([branchId, employeeNo])
+  @@index([branchId, fullName, status])
+  @@index([departmentId])
+  @@index([designationId])
+  @@index([shiftId])
+}
+
+model TeacherProfile {
+  id             String  @id @default(uuid()) @db.Uuid
+  employeeId     String  @unique @db.Uuid
+  qualification  String?
+  specialization String?
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+// Holidays AND general calendar events (replaces Holiday + CmsEvent).
+// branchId NULL = organization-wide. Whether events are global or per-branch
+// is PENDING-CLIENT; both are supported.
+model CalendarEvent {
+  id                String       @id @default(uuid()) @db.Uuid
+  branchId          String?      @db.Uuid
+  title             String
+  description       String?
+  startDate         DateTime     @db.Date
+  endDate           DateTime     @db.Date
+  isHoliday         Boolean      @default(false)
+  appliesToStudents Boolean      @default(true)
+  appliesToTeachers Boolean      @default(true)
+  appliesToStaff    Boolean      @default(true)
+  isRecurring       Boolean      @default(false)
+  isPublic          Boolean      @default(false) // show on website
+  status            RecordStatus @default(ACTIVE)
+  createdAt         DateTime     @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  @@index([branchId, startDate, endDate])
+  @@index([isHoliday, startDate])
+}
+
+model StudentAttendance {
+  id              String           @id @default(uuid()) @db.Uuid
+  branchId        String           @db.Uuid
+  studentId       String           @db.Uuid
+  enrollmentId    String           @db.Uuid // class/section are derived from here
+  date            DateTime         @db.Date
+  status          AttendanceStatus
+  holidayOverride Boolean          @default(false) // marked on a configured holiday after warning
+  remarks         String?
+  recordedById    String?          @db.Uuid
+  createdAt       DateTime         @default(now())
+
+  branch     Branch     @relation(fields: [branchId], references: [id])
+  student    Student    @relation(fields: [studentId], references: [id])
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
+  recordedBy User?      @relation("StudentAttendanceRecorder", fields: [recordedById], references: [id])
+
+  @@unique([studentId, date])
+  @@index([branchId, date, status])
+  @@index([enrollmentId, date])
+}
+
+model EmployeeAttendance {
+  id                String           @id @default(uuid()) @db.Uuid
+  branchId          String           @db.Uuid
+  employeeId        String           @db.Uuid
+  shiftId           String?          @db.Uuid
+  date              DateTime         @db.Date
+  status            AttendanceStatus
+  checkIn           DateTime?
+  checkOut          DateTime?
+  lateMinutes       Int?
+  remarks           String?
+  holidayOverride   Boolean          @default(false) // marked on a holiday after warning
+  absenteeSmsSentAt DateTime?
+  recordedById      String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+
+  branch     Branch   @relation(fields: [branchId], references: [id])
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  shift      Shift?   @relation(fields: [shiftId], references: [id])
+  recordedBy User?    @relation("EmployeeAttendanceRecorder", fields: [recordedById], references: [id])
+
+  @@unique([employeeId, date])
+  @@index([branchId, date, status])
+}
+
+// ----------------------------------------------------------------------------
+// ROUTINE, SYLLABUS, CLASS NOTES
+// ----------------------------------------------------------------------------
+model Period {
+  id        String  @id @default(uuid()) @db.Uuid
+  branchId  String  @db.Uuid
+  name      String
+  periodNo  Int
+  startTime String
+  endTime   String
+  isBreak   Boolean @default(false)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  routines ClassRoutine[]
+
+  @@unique([branchId, periodNo])
+}
+
+// Double-booking (section/period/day and teacher/period/day) is prevented by
+// partial unique indexes in tracked migration SQL.
+model ClassRoutine {
+  id                      String    @id @default(uuid()) @db.Uuid
+  branchId                String    @db.Uuid
+  academicYearId          String    @db.Uuid
+  classId                 String    @db.Uuid
+  sectionId               String    @db.Uuid
+  subjectId               String    @db.Uuid
+  periodId                String    @db.Uuid
+  dayOfWeek               DayOfWeek
+  teacherEmployeeId       String?   @db.Uuid
+  room                    String?
+  validFrom               DateTime? @db.Date
+  validTo                 DateTime? @db.Date
+  isSubstitute            Boolean   @default(false)
+  substituteDate          DateTime? @db.Date
+  substituteForEmployeeId String?   @db.Uuid
+
+  branch        Branch       @relation(fields: [branchId], references: [id])
+  academicYear  AcademicYear @relation(fields: [academicYearId], references: [id])
+  class         Class        @relation(fields: [classId], references: [id])
+  section       Section      @relation(fields: [sectionId], references: [id])
+  subject       Subject      @relation(fields: [subjectId], references: [id])
+  period        Period       @relation(fields: [periodId], references: [id])
+  teacher       Employee?    @relation("RoutineTeacher", fields: [teacherEmployeeId], references: [id])
+  substituteFor Employee?    @relation("RoutineSubstituteFor", fields: [substituteForEmployeeId], references: [id])
+
+  @@index([branchId, academicYearId, classId, sectionId, dayOfWeek])
+  @@index([teacherEmployeeId, dayOfWeek, periodId])
+  @@index([periodId])
+  @@index([subjectId])
+  @@index([branchId, substituteDate])
+}
+
+model Syllabus {
+  id               String   @id @default(uuid()) @db.Uuid
+  branchId         String   @db.Uuid
+  academicYearId   String   @db.Uuid
+  classId          String?  @db.Uuid
+  subjectId        String   @db.Uuid
+  title            String
+  description      String?
+  attachmentFileId String?  @db.Uuid
+  isPublished      Boolean  @default(false) // drafts are visible to staff only
+  createdById      String?  @db.Uuid
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  branch         Branch       @relation(fields: [branchId], references: [id])
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id])
+  class          Class?       @relation(fields: [classId], references: [id])
+  subject        Subject      @relation(fields: [subjectId], references: [id])
+  attachmentFile StoredFile?  @relation("SyllabusFile", fields: [attachmentFileId], references: [id], onDelete: Restrict)
+  createdBy      User?        @relation("SyllabusCreator", fields: [createdById], references: [id])
+
+  @@index([branchId, academicYearId, subjectId])
+  @@index([classId])
+}
+
+model ClassNote {
+  id               String    @id @default(uuid()) @db.Uuid
+  branchId         String    @db.Uuid
+  classId          String?   @db.Uuid
+  sectionId        String?   @db.Uuid
+  subjectId        String?   @db.Uuid
+  rollNumber       String?
+  title            String
+  content          String?
+  availableFrom    DateTime?
+  availableTo      DateTime?
+  linkUrl          String? // optional http(s) link, e.g. a video lesson
+  attachmentFileId String?   @db.Uuid
+  isPublished      Boolean   @default(false) // drafts are visible to staff only
+  createdById      String?   @db.Uuid
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  branch         Branch      @relation(fields: [branchId], references: [id])
+  class          Class?      @relation(fields: [classId], references: [id])
+  section        Section?    @relation(fields: [sectionId], references: [id])
+  subject        Subject?    @relation(fields: [subjectId], references: [id])
+  attachmentFile StoredFile? @relation("ClassNoteFile", fields: [attachmentFileId], references: [id], onDelete: Restrict)
+  createdBy      User?       @relation("ClassNoteCreator", fields: [createdById], references: [id])
+
+  @@index([branchId, classId, sectionId])
+  @@index([sectionId, subjectId])
+}
+
+// ----------------------------------------------------------------------------
+// EXAMS & RESULTS
+// ----------------------------------------------------------------------------
+model ExamType {
+  id       String       @id @default(uuid()) @db.Uuid
+  branchId String?      @db.Uuid // NULL = global (First Term, Second Term, Tutorial, Internal, Annual)
+  name     String
+  code     String
+  status   RecordStatus @default(ACTIVE)
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  exams Exam[]
+
+  @@unique([branchId, code])
+  @@index([branchId])
+}
+
+// A term inside an academic year (1st / 2nd / Final Semester). Exams such as
+// "2nd Tutorial" or "Semester Final" belong to a semester; year-level exams
+// (for example Annual) may have none.
+model Semester {
+  id             String    @id @default(uuid()) @db.Uuid
+  branchId       String    @db.Uuid
+  academicYearId String    @db.Uuid
+  name           String
+  sequence       Int
+  startDate      DateTime? @db.Date
+  endDate        DateTime? @db.Date
+  createdAt      DateTime  @default(now())
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+
+  exams         Exam[]
+  conductGrades StudentConduct[]
+
+  @@unique([academicYearId, name])
+  @@unique([academicYearId, sequence])
+  @@index([branchId, academicYearId])
+}
+
+model Exam {
+  id             String     @id @default(uuid()) @db.Uuid
+  branchId       String     @db.Uuid
+  academicYearId String     @db.Uuid
+  semesterId     String?    @db.Uuid
+  classId        String     @db.Uuid
+  examTypeId     String     @db.Uuid
+  name           String
+  startDate      DateTime?  @db.Date
+  endDate        DateTime?  @db.Date
+  status         ExamStatus @default(DRAFT)
+  publishedAt    DateTime?
+  createdAt      DateTime   @default(now())
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+  semester     Semester?    @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  class        Class        @relation(fields: [classId], references: [id])
+  examType     ExamType     @relation(fields: [examTypeId], references: [id])
+
+  subjects   ExamSubject[]
+  marks      StudentMark[]
+  results    StudentResult[]
+  admitCards AdmitCard[]
+  dueWaivers ExamDueWaiver[]
+  seatPlans  SeatPlan[]
+
+  @@unique([branchId, academicYearId, classId, name])
+  @@index([branchId, academicYearId, status])
+  @@index([examTypeId])
+  @@index([semesterId])
+  @@index([classId])
+}
+
+model ExamSubject {
+  id                 String    @id @default(uuid()) @db.Uuid
+  examId             String    @db.Uuid
+  subjectId          String    @db.Uuid
+  examDate           DateTime? @db.Date
+  startTime          String?
+  endTime            String?
+  room               String?
+  cqFullMarks        Decimal?  @db.Decimal(8, 2)
+  mcqFullMarks       Decimal?  @db.Decimal(8, 2)
+  practicalFullMarks Decimal?  @db.Decimal(8, 2)
+  fullMarks          Decimal?  @db.Decimal(8, 2)
+  passMarks          Decimal?  @db.Decimal(8, 2)
+
+  exam    Exam    @relation(fields: [examId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id])
+
+  @@unique([examId, subjectId])
+  @@index([examId, examDate])
+  @@index([subjectId])
+}
+
+model StudentMark {
+  id             String     @id @default(uuid()) @db.Uuid
+  branchId       String     @db.Uuid
+  examId         String     @db.Uuid
+  studentId      String     @db.Uuid
+  subjectId      String     @db.Uuid
+  cqMarks        Decimal?   @db.Decimal(8, 2)
+  mcqMarks       Decimal?   @db.Decimal(8, 2)
+  practicalMarks Decimal?   @db.Decimal(8, 2)
+  otherMarks     Decimal?   @db.Decimal(8, 2)
+  totalMarks     Decimal?   @db.Decimal(8, 2)
+  grade          String? // saved at calculation time (transcript uses saved data)
+  gradePoint     Decimal?   @db.Decimal(4, 2)
+  isAbsent       Boolean    @default(false)
+  status         MarkStatus @default(DRAFT)
+  enteredById    String?    @db.Uuid
+  verifiedById   String?    @db.Uuid
+  verifiedAt     DateTime?
+  lockedAt       DateTime?
+  remarks        String?
+
+  branch     Branch  @relation(fields: [branchId], references: [id])
+  exam       Exam    @relation(fields: [examId], references: [id])
+  student    Student @relation(fields: [studentId], references: [id])
+  subject    Subject @relation(fields: [subjectId], references: [id])
+  enteredBy  User?   @relation("MarkEnteredBy", fields: [enteredById], references: [id])
+  verifiedBy User?   @relation("MarkVerifiedBy", fields: [verifiedById], references: [id])
+
+  history MarkHistory[]
+
+  @@unique([examId, studentId, subjectId])
+  @@index([studentId, examId])
+  @@index([branchId, examId])
+  @@index([subjectId])
+}
+
+model MarkHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  branchId    String   @db.Uuid
+  markId      String   @db.Uuid
+  action      String // ENTERED | UPDATED | VERIFIED | LOCKED | UNLOCKED
+  beforeData  Json?
+  afterData   Json?
+  reason      String?
+  changedById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  mark      StudentMark @relation(fields: [markId], references: [id], onDelete: Cascade)
+  changedBy User?       @relation("MarkChangedBy", fields: [changedById], references: [id])
+
+  @@index([markId, createdAt])
+  @@index([branchId, createdAt])
+}
+
+// Grading rules are PENDING-CLIENT. Scales are versioned (effectiveFrom/To) and
+// can target a class / stream / medium. branchId NULL = global default scale.
+model GradingScale {
+  id            String    @id @default(uuid()) @db.Uuid
+  branchId      String?   @db.Uuid
+  classId       String?   @db.Uuid
+  groupStreamId String?   @db.Uuid
+  mediumId      String?   @db.Uuid
+  name          String
+  effectiveFrom DateTime? @db.Date
+  effectiveTo   DateTime? @db.Date
+  isActive      Boolean   @default(true)
+
+  branch      Branch?      @relation(fields: [branchId], references: [id])
+  class       Class?       @relation(fields: [classId], references: [id])
+  groupStream GroupStream? @relation(fields: [groupStreamId], references: [id])
+  medium      Medium?      @relation(fields: [mediumId], references: [id])
+
+  grades        GradeBand[]
+  results       StudentResult[]
+  annualResults AnnualResult[]
+
+  @@index([branchId, isActive])
+  @@index([classId])
+}
+
+model GradeBand {
+  id             String   @id @default(uuid()) @db.Uuid
+  gradingScaleId String   @db.Uuid
+  grade          String
+  minPercent     Decimal  @db.Decimal(5, 2)
+  maxPercent     Decimal  @db.Decimal(5, 2)
+  gradePoint     Decimal? @db.Decimal(4, 2)
+  remarks        String?
+
+  gradingScale GradingScale @relation(fields: [gradingScaleId], references: [id], onDelete: Cascade)
+
+  @@unique([gradingScaleId, grade])
+}
+
+model StudentResult {
+  id             String         @id @default(uuid()) @db.Uuid
+  branchId       String         @db.Uuid
+  examId         String         @db.Uuid
+  studentId      String         @db.Uuid
+  gradingScaleId String?        @db.Uuid // scale used at calculation time
+  totalMarks     Decimal?       @db.Decimal(10, 2)
+  averageMarks   Decimal?       @db.Decimal(8, 2)
+  gpa            Decimal?       @db.Decimal(4, 2)
+  grade          String?
+  outcome        ResultOutcome?
+  classRank      Int?
+  sectionRank    Int?
+  status         ResultStatus   @default(DRAFT)
+  verifiedById   String?        @db.Uuid
+  verifiedAt     DateTime?
+  publishedAt    DateTime?
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  exam         Exam          @relation(fields: [examId], references: [id])
+  student      Student       @relation(fields: [studentId], references: [id])
+  gradingScale GradingScale? @relation(fields: [gradingScaleId], references: [id])
+  verifiedBy   User?         @relation("ResultVerifiedBy", fields: [verifiedById], references: [id])
+
+  @@unique([examId, studentId])
+  @@index([studentId, status])
+  @@index([branchId, examId, status])
+  @@index([gradingScaleId])
+}
+
+// Conduct grade (Phase 7 step 7 part 2). The class teacher gives each student
+// A, B, C or D once per semester. Shown on the report card; not part of the
+// GPA. sectionId is the student's section when the grade was given.
+model StudentConduct {
+  id          String       @id @default(uuid()) @db.Uuid
+  branchId    String       @db.Uuid
+  semesterId  String       @db.Uuid
+  studentId   String       @db.Uuid
+  sectionId   String       @db.Uuid
+  grade       ConductGrade
+  remarks     String?
+  enteredById String?      @db.Uuid
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  semester  Semester @relation(fields: [semesterId], references: [id], onDelete: Restrict)
+  student   Student  @relation(fields: [studentId], references: [id])
+  section   Section  @relation(fields: [sectionId], references: [id])
+  enteredBy User?    @relation("ConductEnteredBy", fields: [enteredById], references: [id])
+
+  @@unique([semesterId, studentId])
+  @@index([branchId, semesterId, sectionId])
+  @@index([studentId])
+  @@index([sectionId])
+}
+
+model AdmitCard {
+  id          String    @id @default(uuid()) @db.Uuid
+  branchId    String    @db.Uuid
+  examId      String    @db.Uuid
+  studentId   String    @db.Uuid
+  cardNumber  String
+  generatedAt DateTime?
+  fileId      String?   @db.Uuid
+
+  branch  Branch      @relation(fields: [branchId], references: [id])
+  exam    Exam        @relation(fields: [examId], references: [id])
+  student Student     @relation(fields: [studentId], references: [id])
+  file    StoredFile? @relation("AdmitCardFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@unique([examId, studentId])
+  @@unique([branchId, cardNumber])
+  @@index([studentId])
+}
+
+// Phase 8 step 7: what a waiver lets through despite unpaid fees.
+enum ExamDueWaiverKind {
+  ADMIT_CARD
+  EXAM_RESULT
+  ANNUAL_RESULT
+}
+
+// The head of institution lets a student with unpaid fees have an admit card
+// or see a result (client decisions 17-18). ADMIT_CARD and EXAM_RESULT name an
+// exam; ANNUAL_RESULT names an academic year. A withdrawn waiver stays on
+// record; one live waiver per kind, target and student.
+model ExamDueWaiver {
+  id             String            @id @default(uuid()) @db.Uuid
+  branchId       String            @db.Uuid
+  studentId      String            @db.Uuid
+  kind           ExamDueWaiverKind
+  examId         String?           @db.Uuid
+  academicYearId String?           @db.Uuid
+  reason         String
+  waivedById     String?           @db.Uuid
+  waivedAt       DateTime          @default(now())
+  withdrawnAt    DateTime?
+  withdrawnById  String?           @db.Uuid
+  withdrawReason String?
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  student      Student       @relation(fields: [studentId], references: [id])
+  exam         Exam?         @relation(fields: [examId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  waivedBy     User?         @relation("ExamDueWaiver", fields: [waivedById], references: [id], onDelete: SetNull)
+  withdrawnBy  User?         @relation("ExamDueWaiverWithdrawer", fields: [withdrawnById], references: [id], onDelete: SetNull)
+
+  @@index([examId, studentId])
+  @@index([academicYearId, studentId])
+  @@index([studentId])
+  @@index([branchId])
+  @@index([waivedById])
+  @@index([withdrawnById])
+}
+
+model SeatPlan {
+  id        String   @id @default(uuid()) @db.Uuid
+  branchId  String   @db.Uuid
+  examId    String   @db.Uuid
+  title     String
+  room      String?
+  planData  Json
+  createdAt DateTime @default(now())
+
+  branch Branch @relation(fields: [branchId], references: [id])
+  exam   Exam   @relation(fields: [examId], references: [id])
+
+  @@index([branchId, examId])
+}
+
+// ----------------------------------------------------------------------------
+// STUDENT FEES (separate from general accounting). Refund/cancellation and
+// fine rules are PENDING-CLIENT; fee→accounting posting is PENDING-CLIENT.
+// ----------------------------------------------------------------------------
+// Fee heads (Phase 8.1, docs/FEES.md). The client decided that fee rates
+// depend on the class only and are the same in every branch, so the heads used
+// by the fee list are organization-wide (branchId NULL). branchId stays for
+// the branch-reference triggers of the later fee tables.
+model FeeCategory {
+  id           String       @id @default(uuid()) @db.Uuid
+  branchId     String?      @db.Uuid // NULL = organization-wide head
+  name         String
+  code         String
+  description  String?
+  frequency    FeeFrequency @default(MONTHLY)
+  displayOrder Int          @default(0)
+  status       RecordStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  rates        FeeRate[]
+  invoiceItems FeeInvoiceItem[]
+  policies     StudentFeePolicy[]
+
+  @@unique([branchId, code])
+}
+
+// One fee amount for one class from a date (Phase 8.1). Classes belong to a
+// branch, so the fee list is keyed by the class name: every branch's class of
+// that name uses it. classKey is the trimmed, lower-case name with single
+// spaces. A new rate from a later date replaces the old one from that date;
+// the old one stays as history.
+model FeeRate {
+  id            String   @id @default(uuid()) @db.Uuid
+  feeCategoryId String   @db.Uuid
+  classKey      String
+  className     String
+  amount        Decimal  @db.Decimal(12, 2)
+  effectiveFrom DateTime @db.Date
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  feeCategory FeeCategory @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict)
+  createdBy   User?       @relation("FeeRateCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([feeCategoryId, classKey, effectiveFrom])
+  @@index([classKey])
+  @@index([createdById])
+}
+
+// A student's fee discount or scholarship (Phase 8 step 2, docs/FEES.md).
+// Client decision (2026-11-25): a percentage or a fixed amount, approved by
+// the branch admin with a reason that is kept. PENDING → APPROVED or REJECTED;
+// a pending one can be CANCELLED. An approved one is ended by setting validTo.
+// Only APPROVED discounts reduce bills. installmentAllowed and fineApplicable
+// are kept for later steps.
+model StudentFeePolicy {
+  id                 String            @id @default(uuid()) @db.Uuid
+  branchId           String            @db.Uuid
+  studentId          String            @db.Uuid
+  feeCategoryId      String?           @db.Uuid // NULL = every fee head
+  kind               FeeDiscountKind   @default(DISCOUNT)
+  concessionType     ConcessionType
+  concessionValue    Decimal           @db.Decimal(12, 2)
+  installmentAllowed Boolean           @default(false)
+  fineApplicable     Boolean?
+  validFrom          DateTime          @db.Date
+  validTo            DateTime?         @db.Date
+  reason             String
+  status             FeeDiscountStatus @default(PENDING)
+  requestedById      String?           @db.Uuid
+  decidedById        String?           @db.Uuid
+  decidedAt          DateTime?
+  decisionNote       String?
+  endedById          String?           @db.Uuid
+  endedAt            DateTime?
+  endReason          String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  branch      Branch       @relation(fields: [branchId], references: [id])
+  student     Student      @relation(fields: [studentId], references: [id])
+  feeCategory FeeCategory? @relation(fields: [feeCategoryId], references: [id])
+  requestedBy User?        @relation("FeePolicyRequester", fields: [requestedById], references: [id])
+  decidedBy   User?        @relation("FeePolicyApprover", fields: [decidedById], references: [id])
+  endedBy     User?        @relation("FeePolicyEnder", fields: [endedById], references: [id])
+
+  invoiceItems FeeInvoiceItem[]
+
+  @@index([branchId, status])
+  @@index([branchId, studentId])
+  @@index([studentId])
+  @@index([feeCategoryId])
+  @@index([requestedById])
+  @@index([decidedById])
+  @@index([endedById])
+}
+
+// A student bill (Phase 8 step 3, docs/FEES.md). MONTHLY bills have a
+// billingMonth (its first day) and one live bill per student and month;
+// ONE_TIME bills (admission, session, exam fee) have a title, and one live
+// bill per student and title. classId and sectionId are the student's class
+// when the bill was made. OVERDUE is shown by the screen, not stored.
+model FeeInvoice {
+  id             String           @id @default(uuid()) @db.Uuid
+  branchId       String           @db.Uuid
+  studentId      String           @db.Uuid
+  academicYearId String?          @db.Uuid
+  classId        String?          @db.Uuid
+  sectionId      String?          @db.Uuid
+  kind           FeeInvoiceKind   @default(MONTHLY)
+  billingMonth   DateTime?        @db.Date
+  title          String           @default("")
+  invoiceNo      String
+  issueDate      DateTime         @default(now())
+  dueDate        DateTime?        @db.Date
+  subtotal       Decimal          @db.Decimal(12, 2)
+  discountTotal  Decimal          @default(0) @db.Decimal(12, 2)
+  fineTotal      Decimal          @default(0) @db.Decimal(12, 2)
+  total          Decimal          @db.Decimal(12, 2)
+  paidTotal      Decimal          @default(0) @db.Decimal(12, 2)
+  balance        Decimal          @db.Decimal(12, 2)
+  status         FeeInvoiceStatus @default(ISSUED)
+  cancelledAt    DateTime?
+  cancelledById  String?          @db.Uuid
+  cancelReason   String?
+  createdById    String?          @db.Uuid
+  createdAt      DateTime         @default(now())
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  student      Student       @relation(fields: [studentId], references: [id])
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id])
+  class        Class?        @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section      Section?      @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  cancelledBy  User?         @relation("InvoiceCanceller", fields: [cancelledById], references: [id])
+  createdBy    User?         @relation("InvoiceCreator", fields: [createdById], references: [id])
+
+  items        FeeInvoiceItem[]
+  fines        FeeFine[]
+  allocations  FeePaymentAllocation[]
+  installments FeeInstallment[]
+
+  @@unique([branchId, invoiceNo])
+  @@index([branchId, studentId, status])
+  @@index([branchId, status, dueDate])
+  @@index([branchId, issueDate])
+  @@index([branchId, billingMonth, classId])
+  @@index([studentId])
+  @@index([classId])
+  @@index([sectionId])
+  @@index([academicYearId])
+  @@index([createdById])
+}
+
+// A late fine added to a bill by hand (Phase 8 step 4). The client decided
+// there is no automatic fine. A waived fine stays on record but no longer
+// counts; FeeInvoice.fineTotal is the sum of the fines that count.
+model FeeFine {
+  id          String    @id @default(uuid()) @db.Uuid
+  branchId    String    @db.Uuid
+  invoiceId   String    @db.Uuid
+  amount      Decimal   @db.Decimal(12, 2)
+  reason      String
+  addedById   String?   @db.Uuid
+  addedAt     DateTime  @default(now())
+  waivedById  String?   @db.Uuid
+  waivedAt    DateTime?
+  waiveReason String?
+
+  branch   Branch     @relation(fields: [branchId], references: [id])
+  invoice  FeeInvoice @relation(fields: [invoiceId], references: [id])
+  addedBy  User?      @relation("FeeFineAddedBy", fields: [addedById], references: [id])
+  waivedBy User?      @relation("FeeFineWaivedBy", fields: [waivedById], references: [id])
+
+  @@index([invoiceId])
+  @@index([branchId, addedAt])
+  @@index([addedById])
+  @@index([waivedById])
+}
+
+model FeeInvoiceItem {
+  id             String          @id @default(uuid()) @db.Uuid
+  invoiceId      String          @db.Uuid
+  feeCategoryId  String          @db.Uuid
+  itemType       InvoiceItemType @default(FEE)
+  description    String?
+  quantity       Decimal         @default(1) @db.Decimal(8, 2)
+  unitAmount     Decimal         @db.Decimal(12, 2)
+  amount         Decimal         @db.Decimal(12, 2)
+  discountAmount Decimal         @default(0) @db.Decimal(12, 2)
+  // The approved discount that reduced this line, if any.
+  discountId     String?         @db.Uuid
+
+  invoice     FeeInvoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  feeCategory FeeCategory       @relation(fields: [feeCategoryId], references: [id])
+  discount    StudentFeePolicy? @relation(fields: [discountId], references: [id])
+
+  @@index([invoiceId])
+  @@index([feeCategoryId])
+  @@index([discountId])
+}
+
+model FeeInstallment {
+  id            String            @id @default(uuid()) @db.Uuid
+  branchId      String            @db.Uuid
+  invoiceId     String            @db.Uuid
+  installmentNo Int
+  amount        Decimal           @db.Decimal(12, 2)
+  dueDate       DateTime          @db.Date
+  paidAmount    Decimal           @default(0) @db.Decimal(12, 2)
+  status        InstallmentStatus @default(PENDING)
+
+  branch  Branch     @relation(fields: [branchId], references: [id])
+  invoice FeeInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  allocations FeePaymentAllocation[]
+
+  @@unique([invoiceId, installmentNo])
+  @@index([branchId, status, dueDate])
+}
+
+// Money received from a student (Phase 8 step 4, docs/FEES.md). paidAt is the
+// day the money came in; createdAt is when it was entered. Receipt numbers look
+// like MUGDA-26-000001. The allocations say which bills it paid.
+model FeePayment {
+  id              String         @id @default(uuid()) @db.Uuid
+  branchId        String         @db.Uuid
+  studentId       String         @db.Uuid
+  receiptNo       String
+  idempotencyKey  String? // client-supplied; duplicate submit returns the same payment
+  amount          Decimal        @db.Decimal(12, 2)
+  method          PaymentMethod  @default(CASH)
+  reference       String? // bank/mobile-banking txn id
+  status          PaymentStatus  @default(COMPLETED)
+  paidAt          DateTime       @default(now())
+  receivedById    String?        @db.Uuid
+  reversedAt      DateTime?
+  reversedById    String?        @db.Uuid
+  reversalReason  String?
+  // Phase 8 step 5: a refund gives the money back. reversedAt/reversedById/
+  // reversalReason hold who did it and why; these hold how and when the money
+  // went back (refundedAt may be up to 90 days back).
+  refundMethod    PaymentMethod?
+  refundReference String?
+  refundedAt      DateTime?
+  notes           String?
+  createdAt       DateTime       @default(now())
+
+  branch     Branch  @relation(fields: [branchId], references: [id])
+  student    Student @relation(fields: [studentId], references: [id])
+  receivedBy User?   @relation("PaymentReceiver", fields: [receivedById], references: [id])
+  reversedBy User?   @relation("PaymentReverser", fields: [reversedById], references: [id])
+
+  allocations FeePaymentAllocation[]
+
+  @@unique([branchId, receiptNo])
+  @@unique([branchId, idempotencyKey])
+  @@index([branchId, paidAt])
+  @@index([studentId])
+  @@index([branchId, method, reference])
+}
+
+model FeePaymentAllocation {
+  id            String  @id @default(uuid()) @db.Uuid
+  branchId      String  @db.Uuid
+  paymentId     String  @db.Uuid
+  invoiceId     String  @db.Uuid
+  installmentId String? @db.Uuid
+  amount        Decimal @db.Decimal(12, 2)
+
+  branch      Branch          @relation(fields: [branchId], references: [id])
+  payment     FeePayment      @relation(fields: [paymentId], references: [id])
+  invoice     FeeInvoice      @relation(fields: [invoiceId], references: [id])
+  installment FeeInstallment? @relation(fields: [installmentId], references: [id])
+
+  // Allows one payment to cover multiple installments of the same invoice.
+  // A partial unique index also covers invoice-level rows (installmentId NULL).
+  @@unique([paymentId, invoiceId, installmentId])
+  @@index([invoiceId])
+  @@index([installmentId])
+  @@index([branchId])
+}
+
+// ----------------------------------------------------------------------------
+// GENERAL ACCOUNTING. Chart of accounts and fee posting are PENDING-CLIENT.
+// ----------------------------------------------------------------------------
+model Account {
+  id               String        @id @default(uuid()) @db.Uuid
+  branchId         String        @db.Uuid
+  parentId         String?       @db.Uuid
+  code             String
+  name             String
+  nature           AccountNature
+  accountType      AccountType?
+  isControlAccount Boolean       @default(false)
+  isActive         Boolean       @default(true)
+
+  branch   Branch    @relation(fields: [branchId], references: [id])
+  parent   Account?  @relation("AccountTree", fields: [parentId], references: [id])
+  children Account[] @relation("AccountTree")
+
+  voucherLines    VoucherLine[]
+  openingBalances OpeningBalance[]
+  bankAccount     BankAccount?
+
+  @@unique([branchId, code])
+  @@index([branchId, nature])
+  @@index([parentId])
+}
+
+model FiscalYear {
+  id        String   @id @default(uuid()) @db.Uuid
+  branchId  String   @db.Uuid
+  name      String
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  isClosed  Boolean  @default(false)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+
+  vouchers        Voucher[]
+  openingBalances OpeningBalance[]
+
+  @@unique([branchId, name])
+}
+
+model OpeningBalance {
+  id           String  @id @default(uuid()) @db.Uuid
+  branchId     String  @db.Uuid
+  fiscalYearId String  @db.Uuid
+  accountId    String  @db.Uuid
+  debit        Decimal @default(0) @db.Decimal(14, 2)
+  credit       Decimal @default(0) @db.Decimal(14, 2)
+
+  branch     Branch     @relation(fields: [branchId], references: [id])
+  fiscalYear FiscalYear @relation(fields: [fiscalYearId], references: [id])
+  account    Account    @relation(fields: [accountId], references: [id])
+
+  @@unique([fiscalYearId, accountId])
+  @@index([branchId])
+  @@index([accountId])
+}
+
+model BankAccount {
+  id          String   @id @default(uuid()) @db.Uuid
+  branchId    String   @db.Uuid
+  accountId   String   @unique @db.Uuid // ledger account used for Bank Book
+  bankName    String
+  bankBranch  String?
+  accountName String
+  accountNo   String // sensitive: ciphertext
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  branch  Branch  @relation(fields: [branchId], references: [id])
+  account Account @relation(fields: [accountId], references: [id])
+
+  @@index([branchId])
+}
+
+model Voucher {
+  id            String        @id @default(uuid()) @db.Uuid
+  branchId      String        @db.Uuid
+  fiscalYearId  String?       @db.Uuid
+  voucherNo     String
+  type          VoucherType
+  date          DateTime      @db.Date
+  narration     String?
+  // Paid to / received from, and a cheque or transaction number (step 9b).
+  partyName     String?
+  reference     String?
+  status        VoucherStatus @default(DRAFT)
+  totalDebit    Decimal       @default(0) @db.Decimal(14, 2)
+  totalCredit   Decimal       @default(0) @db.Decimal(14, 2)
+  referenceType String? // e.g. SALARY_PAYMENT, FEE_PAYMENT (posting policy PENDING-CLIENT)
+  referenceId   String?
+  reversalOfId  String?       @db.Uuid
+  createdById   String?       @db.Uuid
+  postedById    String?       @db.Uuid
+  postedAt      DateTime?
+  cancelledById String?       @db.Uuid
+  cancelledAt   DateTime?
+  // Why a draft was cancelled, or why a posted voucher was reversed.
+  reason        String?
+  createdAt     DateTime      @default(now())
+
+  branch      Branch      @relation(fields: [branchId], references: [id])
+  fiscalYear  FiscalYear? @relation(fields: [fiscalYearId], references: [id])
+  reversalOf  Voucher?    @relation("VoucherReversal", fields: [reversalOfId], references: [id])
+  reversals   Voucher[]   @relation("VoucherReversal")
+  createdBy   User?       @relation("VoucherCreator", fields: [createdById], references: [id])
+  postedBy    User?       @relation("VoucherPoster", fields: [postedById], references: [id])
+  cancelledBy User?       @relation("VoucherCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+
+  lines          VoucherLine[]
+  salaryPayments SalaryPayment[]
+
+  @@unique([branchId, voucherNo])
+  @@index([branchId, date, type, status])
+  @@index([fiscalYearId])
+  @@index([referenceType, referenceId])
+}
+
+model VoucherLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  voucherId   String  @db.Uuid
+  accountId   String  @db.Uuid
+  description String?
+  debit       Decimal @default(0) @db.Decimal(14, 2)
+  credit      Decimal @default(0) @db.Decimal(14, 2)
+
+  voucher Voucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id])
+
+  @@index([voucherId])
+  @@index([accountId])
+}
+
+// ----------------------------------------------------------------------------
+// PAYROLL & LEAVE. Formulas, PF, thresholds, bank file are PENDING-CLIENT.
+// ----------------------------------------------------------------------------
+// A part of the salary (Phase 10.1): an addition (basic, house rent, ...) or a
+// deduction (PF, ...). Organization-wide (branchId NULL), like fee heads. The
+// BASIC component is made by the migration and cannot be removed.
+model SalaryComponent {
+  id              String            @id @default(uuid()) @db.Uuid
+  branchId        String?           @db.Uuid // NULL = organization-wide
+  name            String
+  code            String
+  isAddition      Boolean
+  isProvidentFund Boolean           @default(false)
+  calculation     SalaryCalculation @default(FIXED)
+  displayOrder    Int               @default(0)
+  status          RecordStatus      @default(ACTIVE)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  structures        SalaryStructureItem[]
+  assignmentItems   SalaryAssignmentItem[]
+  payrollComponents PayrollItemComponent[]
+
+  @@unique([branchId, code])
+}
+
+// A pay scale (Phase 10.1), e.g. "Assistant teacher". Its values are dated
+// (SalaryStructureItem). Organization-wide (branchId NULL).
+model SalaryStructure {
+  id          String       @id @default(uuid()) @db.Uuid
+  branchId    String?      @db.Uuid // NULL = organization-wide
+  name        String
+  description String?
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  items       SalaryStructureItem[]
+  assignments SalaryAssignment[]
+
+  @@unique([branchId, name])
+}
+
+// One component's value in a pay scale from a date: taka for a FIXED
+// component, a percent of basic for a PERCENT_OF_BASIC one. It applies until
+// the next value of the same scale and component.
+model SalaryStructureItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  structureId   String   @db.Uuid
+  componentId   String   @db.Uuid
+  value         Decimal  @db.Decimal(12, 2)
+  effectiveFrom DateTime @db.Date
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  structure SalaryStructure @relation(fields: [structureId], references: [id], onDelete: Cascade)
+  component SalaryComponent @relation(fields: [componentId], references: [id], onDelete: Restrict)
+  createdBy User?           @relation("SalaryValueCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([structureId, componentId, effectiveFrom])
+  @@index([componentId])
+  @@index([createdById])
+}
+
+// An employee's pay scale from a date (Phase 10.2). It applies until the
+// employee's next assignment. Its items are the employee's own values, which
+// replace the pay scale's values for those components.
+model SalaryAssignment {
+  id            String   @id @default(uuid()) @db.Uuid
+  employeeId    String   @db.Uuid
+  structureId   String   @db.Uuid
+  effectiveFrom DateTime @db.Date
+  note          String?
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  employee  Employee        @relation(fields: [employeeId], references: [id])
+  structure SalaryStructure @relation(fields: [structureId], references: [id])
+  createdBy User?           @relation("SalaryAssignmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  items SalaryAssignmentItem[]
+
+  @@unique([employeeId, effectiveFrom])
+  @@index([structureId])
+  @@index([createdById])
+}
+
+// One of the employee's own values in an assignment: taka for a FIXED
+// component, a percent of basic for a PERCENT_OF_BASIC one.
+model SalaryAssignmentItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  assignmentId String  @db.Uuid
+  componentId  String  @db.Uuid
+  value        Decimal @db.Decimal(12, 2)
+
+  assignment SalaryAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  component  SalaryComponent  @relation(fields: [componentId], references: [id], onDelete: Restrict)
+
+  @@unique([assignmentId, componentId])
+  @@index([componentId])
+}
+
+// A salary advance (Phase 10.3), paid back by monthly instalments that the
+// payroll deducts (step 4), or all at once. One ACTIVE advance per employee.
+model SalaryAdvance {
+  id              String              @id @default(uuid()) @db.Uuid
+  branchId        String              @db.Uuid
+  employeeId      String              @db.Uuid
+  advanceNo       String
+  amount          Decimal             @db.Decimal(12, 2)
+  givenOn         DateTime            @db.Date
+  method          PaymentMethod
+  reference       String?
+  reason          String
+  status          SalaryAdvanceStatus @default(ACTIVE)
+  // Paying back the rest at once.
+  repaidOn        DateTime?           @db.Date
+  repaidAmount    Decimal?            @db.Decimal(12, 2)
+  repaidMethod    PaymentMethod?
+  repaidReference String?
+  repaidById      String?             @db.Uuid
+  repaidAt        DateTime?
+  // Cancelling a wrong entry.
+  cancelReason    String?
+  cancelledById   String?             @db.Uuid
+  cancelledAt     DateTime?
+  createdById     String?             @db.Uuid
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  branch      Branch   @relation(fields: [branchId], references: [id])
+  employee    Employee @relation(fields: [employeeId], references: [id])
+  createdBy   User?    @relation("SalaryAdvanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  repaidBy    User?    @relation("SalaryAdvanceRepaidBy", fields: [repaidById], references: [id], onDelete: SetNull)
+  cancelledBy User?    @relation("SalaryAdvanceCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+
+  instalments SalaryAdvanceInstalment[]
+
+  @@unique([branchId, advanceNo])
+  @@index([employeeId])
+  @@index([createdById])
+  @@index([repaidById])
+  @@index([cancelledById])
+}
+
+// One monthly instalment of an advance. `month` is the first day of the month.
+model SalaryAdvanceInstalment {
+  id           String                        @id @default(uuid()) @db.Uuid
+  advanceId    String                        @db.Uuid
+  instalmentNo Int
+  month        DateTime                      @db.Date
+  amount       Decimal                       @db.Decimal(12, 2)
+  status       SalaryAdvanceInstalmentStatus @default(PENDING)
+
+  advance SalaryAdvance @relation(fields: [advanceId], references: [id], onDelete: Cascade)
+
+  payrollLine PayrollItemComponent?
+
+  @@unique([advanceId, instalmentNo])
+  @@unique([advanceId, month])
+  @@index([month])
+}
+
+model PayrollRun {
+  id             String        @id @default(uuid()) @db.Uuid
+  branchId       String        @db.Uuid
+  periodYear     Int
+  periodMonth    Int
+  status         PayrollStatus @default(DRAFT)
+  totalGross     Decimal       @default(0) @db.Decimal(14, 2)
+  totalDeduction Decimal       @default(0) @db.Decimal(14, 2)
+  totalNet       Decimal       @default(0) @db.Decimal(14, 2)
+  // Employees paid, and warnings (Phase 10.4): employees left out for having
+  // no salary, plus every employee warning.
+  employeeCount  Int           @default(0)
+  warningCount   Int           @default(0)
+  calculatedAt   DateTime?
+  calculatedById String?       @db.Uuid
+  // Submitting to Head Office, and Head Office returning it (Phase 10.5).
+  submittedAt    DateTime?
+  submittedById  String?       @db.Uuid
+  submitNote     String?
+  returnedAt     DateTime?
+  returnedById   String?       @db.Uuid
+  returnReason   String?
+  approvedAt     DateTime?
+  approvedById   String?       @db.Uuid
+  finalizedAt    DateTime?
+  finalizedById  String?       @db.Uuid
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  branch       Branch @relation(fields: [branchId], references: [id])
+  calculatedBy User?  @relation("PayrollCalculator", fields: [calculatedById], references: [id], onDelete: SetNull)
+  submittedBy  User?  @relation("PayrollSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  returnedBy   User?  @relation("PayrollReturner", fields: [returnedById], references: [id], onDelete: SetNull)
+  approvedBy   User?  @relation("PayrollApprover", fields: [approvedById], references: [id])
+  finalizedBy  User?  @relation("PayrollFinalizer", fields: [finalizedById], references: [id])
+
+  items PayrollItem[]
+
+  @@unique([branchId, periodYear, periodMonth])
+}
+
+model PayrollItem {
+  id                  String  @id @default(uuid()) @db.Uuid
+  branchId            String  @db.Uuid
+  payrollRunId        String  @db.Uuid
+  employeeId          String  @db.Uuid
+  basicSalary         Decimal @db.Decimal(12, 2)
+  grossSalary         Decimal @db.Decimal(12, 2)
+  totalDeduction      Decimal @db.Decimal(12, 2)
+  netSalary           Decimal @db.Decimal(12, 2)
+  calculationSnapshot Json
+  payslipFileId       String? @db.Uuid
+
+  branch      Branch      @relation(fields: [branchId], references: [id])
+  payrollRun  PayrollRun  @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employee    Employee    @relation(fields: [employeeId], references: [id])
+  payslipFile StoredFile? @relation("PayslipFile", fields: [payslipFileId], references: [id], onDelete: Restrict)
+
+  components PayrollItemComponent[]
+  payments   SalaryPayment[]
+
+  @@unique([payrollRunId, employeeId])
+  @@index([employeeId])
+  @@index([branchId])
+}
+
+// One line of an employee's payroll: a salary component, the absence
+// deduction, or an advance instalment (Phase 10.4).
+model PayrollItemComponent {
+  id                  String          @id @default(uuid()) @db.Uuid
+  payrollItemId       String          @db.Uuid
+  lineType            PayrollLineType @default(COMPONENT)
+  componentId         String?         @db.Uuid
+  advanceInstalmentId String?         @unique @db.Uuid
+  componentName       String
+  amount              Decimal         @db.Decimal(12, 2)
+  isAddition          Boolean
+
+  payrollItem       PayrollItem              @relation(fields: [payrollItemId], references: [id], onDelete: Cascade)
+  component         SalaryComponent?         @relation(fields: [componentId], references: [id])
+  advanceInstalment SalaryAdvanceInstalment? @relation(fields: [advanceInstalmentId], references: [id], onDelete: Restrict)
+
+  @@index([payrollItemId])
+  @@index([componentId])
+}
+
+// A salary paid for one payroll line (Phase 10.6): the whole net, at once. A
+// wrong record is REVERSED (kept, with who, when and why); one COMPLETED
+// payment per line (a partial unique index in the migration).
+model SalaryPayment {
+  id            String        @id @default(uuid()) @db.Uuid
+  branchId      String        @db.Uuid
+  payrollItemId String        @db.Uuid
+  amount        Decimal       @db.Decimal(12, 2)
+  method        PaymentMethod @default(BANK)
+  reference     String?
+  status        PaymentStatus @default(PENDING)
+  // The day it was paid; paidAt is when it was recorded.
+  paidOn        DateTime?     @db.Date
+  paidAt        DateTime?
+  paidById      String?       @db.Uuid
+  reversedAt    DateTime?
+  reversedById  String?       @db.Uuid
+  reverseReason String?
+  voucherId     String?       @db.Uuid // accounting link (posting policy PENDING-CLIENT)
+  createdAt     DateTime      @default(now())
+
+  branch      Branch      @relation(fields: [branchId], references: [id])
+  payrollItem PayrollItem @relation(fields: [payrollItemId], references: [id])
+  paidBy      User?       @relation("SalaryPayer", fields: [paidById], references: [id])
+  reversedBy  User?       @relation("SalaryPaymentReverser", fields: [reversedById], references: [id], onDelete: SetNull)
+  voucher     Voucher?    @relation(fields: [voucherId], references: [id])
+
+  @@index([branchId, status])
+  @@index([payrollItemId])
+  @@index([reversedById])
+  @@index([voucherId])
+}
+
+model LeaveType {
+  id          String       @id @default(uuid()) @db.Uuid
+  branchId    String?      @db.Uuid // NULL = global
+  name        String
+  code        String
+  isPaid      Boolean      @default(true)
+  annualQuota Int? // leave policy PENDING-CLIENT
+  status      RecordStatus @default(ACTIVE)
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  requests LeaveRequest[]
+
+  @@unique([branchId, code])
+}
+
+model LeaveRequest {
+  id            String      @id @default(uuid()) @db.Uuid
+  branchId      String      @db.Uuid
+  employeeId    String      @db.Uuid
+  leaveTypeId   String      @db.Uuid
+  fromDate      DateTime    @db.Date
+  toDate        DateTime    @db.Date
+  days          Int // working days in the range when requested (Fridays/holidays excluded)
+  reason        String?
+  status        LeaveStatus @default(PENDING)
+  createdById   String?     @db.Uuid
+  reviewedById  String?     @db.Uuid
+  reviewedAt    DateTime?
+  reviewRemarks String?
+  createdAt     DateTime    @default(now())
+
+  branch     Branch    @relation(fields: [branchId], references: [id])
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  leaveType  LeaveType @relation(fields: [leaveTypeId], references: [id])
+  createdBy  User?     @relation("LeaveCreator", fields: [createdById], references: [id])
+  reviewedBy User?     @relation("LeaveReviewer", fields: [reviewedById], references: [id])
+
+  @@index([branchId, employeeId, fromDate])
+  @@index([branchId, status, fromDate])
+  @@index([leaveTypeId])
+}
+
+// ----------------------------------------------------------------------------
+// FILES & DOCUMENTS
+// ----------------------------------------------------------------------------
+model StoredFile {
+  id              String         @id @default(uuid()) @db.Uuid
+  branchId        String?        @db.Uuid
+  uploadedById    String         @db.Uuid
+  originalName    String
+  storedName      String         @unique
+  relativePath    String
+  mimeType        String
+  extension       String?
+  sizeBytes       BigInt // NOTE: BigInt is not JSON-serializable; convert to Number/string in API layer
+  checksum        String?
+  category        String
+  relatedEntity   String?
+  relatedEntityId String?
+  visibility      FileVisibility @default(PRIVATE)
+  status          FileStatus     @default(ACTIVE)
+  createdAt       DateTime       @default(now())
+  deletedAt       DateTime?
+
+  branch     Branch? @relation(fields: [branchId], references: [id])
+  uploadedBy User    @relation("FileUploader", fields: [uploadedById], references: [id])
+
+  // back-relations for every FK that points at a file (Restrict on delete)
+  organizationLogos Organization[]      @relation("OrganizationLogo")
+  studentPhotos     Student[]           @relation("StudentPhoto")
+  guardianPhotos    Guardian[]          @relation("GuardianPhoto")
+  employeePhotos    Employee[]          @relation("EmployeePhoto")
+  admissionDocs     AdmissionDocument[] @relation("AdmissionDocFile")
+  admissionPhotos   Admission[]         @relation("AdmissionPhoto")
+  syllabusFiles     Syllabus[]          @relation("SyllabusFile")
+  classNoteFiles    ClassNote[]         @relation("ClassNoteFile")
+  admitCardFiles    AdmitCard[]         @relation("AdmitCardFile")
+  payslipFiles      PayrollItem[]       @relation("PayslipFile")
+  documentFiles     DocumentIssue[]     @relation("DocumentIssueFile")
+  noticeFiles       Notice[]            @relation("NoticeFile")
+  articleImages     CmsArticle[]        @relation("ArticleFeaturedFile")
+  bannerImages      CmsBanner[]         @relation("BannerFile")
+  galleryItems      CmsGalleryItem[]    @relation("GalleryItemFile")
+
+  @@index([branchId, category, status])
+  @@index([relatedEntity, relatedEntityId])
+  @@index([uploadedById])
+}
+
+model DocumentTemplate {
+  id        String          @id @default(uuid()) @db.Uuid
+  branchId  String?         @db.Uuid // NULL = global template
+  name      String
+  type      CertificateType
+  version   Int             @default(1)
+  content   Json
+  isActive  Boolean         @default(true)
+  createdAt DateTime        @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  @@index([branchId, type, isActive])
+}
+
+// Covers Certificate / Testimonial / Attestation / TC / Transcript requests.
+// Type-specific data (attested document type, applicant details, TC clearance
+// checklist...) goes in payload until the client approves fixed fields.
+model DocumentRequest {
+  id              String                @id @default(uuid()) @db.Uuid
+  branchId        String                @db.Uuid
+  studentId       String                @db.Uuid
+  type            CertificateType
+  referenceNo     String?
+  status          DocumentRequestStatus @default(PENDING)
+  requestedCopies Int                   @default(1)
+  applicantName   String?
+  applicantPhone  String?
+  reason          String?
+  remarks         String?
+  payload         Json?
+  approvedById    String?               @db.Uuid
+  approvedAt      DateTime?
+  createdAt       DateTime              @default(now())
+
+  branch   Branch  @relation(fields: [branchId], references: [id])
+  student  Student @relation(fields: [studentId], references: [id])
+  approver User?   @relation("DocumentApprover", fields: [approvedById], references: [id])
+
+  issues DocumentIssue[]
+
+  @@unique([branchId, referenceNo])
+  @@index([branchId, type, status])
+  @@index([studentId])
+}
+
+model DocumentIssue {
+  id                 String          @id @default(uuid()) @db.Uuid
+  branchId           String          @db.Uuid
+  requestId          String          @db.Uuid
+  type               CertificateType
+  documentNo         String
+  verificationCode   String?         @unique
+  issuerId           String?         @db.Uuid
+  issueDate          DateTime        @default(now())
+  fileId             String?         @db.Uuid
+  snapshot           Json
+  reissuedFromId     String?         @db.Uuid
+  cancelledAt        DateTime?
+  cancelledById      String?         @db.Uuid
+  cancellationReason String?
+  // How many times it was printed; a later print is marked "Duplicate copy".
+  printCount         Int             @default(0)
+
+  branch       Branch           @relation(fields: [branchId], references: [id])
+  request      DocumentRequest  @relation(fields: [requestId], references: [id])
+  transfer     StudentTransfer? @relation("TransferCertificate")
+  issuer       User?            @relation("DocumentIssuer", fields: [issuerId], references: [id])
+  cancelledBy  User?            @relation("DocumentCanceller", fields: [cancelledById], references: [id])
+  file         StoredFile?      @relation("DocumentIssueFile", fields: [fileId], references: [id], onDelete: Restrict)
+  reissuedFrom DocumentIssue?   @relation("DocumentReissue", fields: [reissuedFromId], references: [id])
+  reissues     DocumentIssue[]  @relation("DocumentReissue")
+
+  @@unique([branchId, documentNo])
+  @@index([requestId, issueDate])
+  @@index([branchId, type, issueDate])
+}
+
+enum IdCardHolder {
+  STUDENT
+  EMPLOYEE
+}
+
+// Student and staff ID cards (approved 2026-12-01, docs/ID_CARDS.md). A
+// student has one current card per academic year, a staff member one current
+// card. Printing again reuses the card; a lost card is replaced by a new number
+// marked duplicate, and the old one gets replacedAt. DB checks:
+// IdCard_holder_check, IdCard_print_check, IdCard_replace_check and the
+// partial unique indexes IdCard_student_current_key / IdCard_employee_current_key.
+model IdCard {
+  id                String       @id @default(uuid()) @db.Uuid
+  branchId          String       @db.Uuid
+  holderType        IdCardHolder
+  studentId         String?      @db.Uuid
+  employeeId        String?      @db.Uuid
+  // Student cards only: the academic year the card is valid for.
+  academicYearId    String?      @db.Uuid
+  cardNo            String
+  validUntil        DateTime?    @db.Date
+  // A replacement for a lost or damaged card.
+  isDuplicate       Boolean      @default(false)
+  // What was printed last; refreshed on every print.
+  snapshot          Json
+  printCount        Int          @default(0)
+  issuedById        String?      @db.Uuid
+  issuedAt          DateTime     @default(now())
+  replacedAt        DateTime?
+  replacedById      String?      @db.Uuid
+  replacementReason String?
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  student      Student?      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  employee     Employee?     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  issuedBy     User?         @relation("IdCardIssuer", fields: [issuedById], references: [id])
+  replacedBy   User?         @relation("IdCardReplacer", fields: [replacedById], references: [id])
+
+  @@unique([branchId, cardNo])
+  @@index([branchId, holderType, issuedAt])
+  @@index([studentId, academicYearId])
+  @@index([employeeId])
+  @@index([academicYearId])
+}
+
+// ----------------------------------------------------------------------------
+// COMMUNICATION
+// ----------------------------------------------------------------------------
+model Notice {
+  id               String           @id @default(uuid()) @db.Uuid
+  branchId         String?          @db.Uuid // NULL = organization-wide
+  type             NoticeType       @default(GENERAL)
+  audiences        NoticeAudience[] @default([])
+  title            String
+  body             String
+  attachmentFileId String?          @db.Uuid
+  isPublic         Boolean          @default(false) // also show on website
+  isPinned         Boolean          @default(false)
+  isUrgent         Boolean          @default(false)
+  status           NoticeStatus     @default(DRAFT)
+  publishAt        DateTime? // when it goes live (set to "now" on publish if empty)
+  expiresAt        DateTime? // first moment it is no longer shown
+  createdById      String?          @db.Uuid
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  // Restrict: deleting a branch must never turn its notices organization-wide.
+  branch         Branch?     @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  attachmentFile StoredFile? @relation("NoticeFile", fields: [attachmentFileId], references: [id], onDelete: Restrict)
+  createdBy      User?       @relation("NoticeCreator", fields: [createdById], references: [id])
+
+  @@index([branchId, status, publishAt])
+  @@index([type])
+}
+
+model MessageTemplate {
+  id        String         @id @default(uuid()) @db.Uuid
+  branchId  String?        @db.Uuid // NULL = global
+  channel   MessageChannel
+  // The event an automatic message is made for; one global template each.
+  event     MessageEvent?
+  name      String
+  subject   String?
+  body      String
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  campaigns MessageCampaign[]
+  messages  OutboundMessage[]
+
+  @@index([branchId, channel, isActive])
+}
+
+// A bulk send (advanced SMS / mass email). audienceFilter example:
+// {"classIds":[...],"groupStreamIds":[...],"includeGuardians":true}
+model MessageCampaign {
+  id              String         @id @default(uuid()) @db.Uuid
+  branchId        String?        @db.Uuid
+  channel         MessageChannel
+  name            String
+  templateId      String?        @db.Uuid
+  subject         String?
+  body            String
+  audienceFilter  Json
+  status          CampaignStatus @default(DRAFT)
+  scheduledAt     DateTime?
+  totalRecipients Int            @default(0)
+  createdById     String?        @db.Uuid
+  createdAt       DateTime       @default(now())
+
+  branch    Branch?          @relation(fields: [branchId], references: [id])
+  template  MessageTemplate? @relation(fields: [templateId], references: [id])
+  createdBy User?            @relation("CampaignCreator", fields: [createdById], references: [id])
+
+  messages OutboundMessage[]
+
+  @@index([branchId, status])
+}
+
+model OutboundMessage {
+  id                String         @id @default(uuid()) @db.Uuid
+  branchId          String?        @db.Uuid
+  campaignId        String?        @db.Uuid
+  templateId        String?        @db.Uuid
+  channel           MessageChannel
+  event             MessageEvent?
+  recipientType     RecipientType  @default(OTHER)
+  recipientId       String?        @db.Uuid
+  recipient         String
+  subject           String?
+  body              String
+  relatedEntity     String? // e.g. STUDENT_ATTENDANCE, RESULT
+  relatedEntityId   String?
+  status            MessageStatus  @default(QUEUED)
+  provider          String?
+  providerMessageId String?
+  attempts          Int            @default(0)
+  scheduledAt       DateTime?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  lastError         String?
+  createdById       String?        @db.Uuid
+  createdAt         DateTime       @default(now())
+
+  branch    Branch?          @relation(fields: [branchId], references: [id])
+  campaign  MessageCampaign? @relation(fields: [campaignId], references: [id])
+  template  MessageTemplate? @relation(fields: [templateId], references: [id])
+  createdBy User?            @relation("MessageCreator", fields: [createdById], references: [id])
+
+  @@index([status, scheduledAt])
+  @@index([branchId, createdAt])
+  @@index([campaignId])
+  @@index([relatedEntity, relatedEntityId])
+  @@index([branchId, event, status])
+}
+
+// SMS balance / top-up. Provider and payment flow are PENDING-CLIENT.
+model SmsWallet {
+  id        String   @id @default(uuid()) @db.Uuid
+  branchId  String?  @db.Uuid // NULL = organization wallet
+  provider  String?
+  balance   Decimal  @default(0) @db.Decimal(12, 2)
+  updatedAt DateTime @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  transactions SmsWalletTransaction[]
+
+  @@index([branchId])
+}
+
+model SmsWalletTransaction {
+  id           String       @id @default(uuid()) @db.Uuid
+  walletId     String       @db.Uuid
+  type         WalletTxType
+  amount       Decimal      @db.Decimal(12, 2)
+  balanceAfter Decimal      @db.Decimal(12, 2)
+  reference    String?
+  createdAt    DateTime     @default(now())
+
+  wallet SmsWallet @relation(fields: [walletId], references: [id])
+
+  @@index([walletId, createdAt])
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  type      NotificationType @default(INFO)
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+// ----------------------------------------------------------------------------
+// WEBSITE / CMS (branchId NULL = global site content)
+// ----------------------------------------------------------------------------
+model CmsPage {
+  id          String    @id @default(uuid()) @db.Uuid
+  branchId    String?   @db.Uuid
+  title       String
+  slug        String
+  content     Json
+  status      CmsStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  menuItems CmsMenuItem[]
+
+  @@unique([branchId, slug])
+  @@index([status, publishedAt])
+}
+
+model CmsMenu {
+  id       String  @id @default(uuid()) @db.Uuid
+  branchId String? @db.Uuid
+  name     String
+  location String?
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  items CmsMenuItem[]
+
+  @@index([branchId])
+}
+
+model CmsMenuItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  menuId    String  @db.Uuid
+  parentId  String? @db.Uuid
+  pageId    String? @db.Uuid
+  label     String
+  url       String?
+  sortOrder Int     @default(0)
+  isVisible Boolean @default(true)
+
+  menu     CmsMenu       @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  parent   CmsMenuItem?  @relation("MenuTree", fields: [parentId], references: [id])
+  children CmsMenuItem[] @relation("MenuTree")
+  page     CmsPage?      @relation(fields: [pageId], references: [id])
+
+  @@index([menuId, sortOrder])
+  @@index([parentId])
+  @@index([pageId])
+}
+
+model CmsArticle {
+  id             String    @id @default(uuid()) @db.Uuid
+  branchId       String?   @db.Uuid
+  title          String
+  slug           String
+  excerpt        String?
+  content        Json
+  featuredFileId String?   @db.Uuid
+  status         CmsStatus @default(DRAFT)
+  publishedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  branch       Branch?     @relation(fields: [branchId], references: [id])
+  featuredFile StoredFile? @relation("ArticleFeaturedFile", fields: [featuredFileId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, slug])
+  @@index([status, publishedAt])
+}
+
+model CmsBanner {
+  id          String    @id @default(uuid()) @db.Uuid
+  branchId    String?   @db.Uuid
+  title       String?
+  subtitle    String?
+  imageFileId String    @db.Uuid
+  linkUrl     String?
+  sortOrder   Int       @default(0)
+  status      CmsStatus @default(DRAFT)
+  startsAt    DateTime?
+  endsAt      DateTime?
+
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  imageFile StoredFile @relation("BannerFile", fields: [imageFileId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, status, sortOrder])
+  @@index([imageFileId])
+}
+
+model CmsGallery {
+  id        String    @id @default(uuid()) @db.Uuid
+  branchId  String?   @db.Uuid
+  title     String
+  status    CmsStatus @default(DRAFT)
+  createdAt DateTime  @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  items CmsGalleryItem[]
+
+  @@index([branchId, status])
+}
+
+model CmsGalleryItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  galleryId String  @db.Uuid
+  fileId    String  @db.Uuid
+  caption   String?
+  sortOrder Int     @default(0)
+
+  gallery CmsGallery @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  file    StoredFile @relation("GalleryItemFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([galleryId, sortOrder])
+  @@index([fileId])
+}
+
+// ----------------------------------------------------------------------------
+// AUDIT & INTEGRATIONS
+// ----------------------------------------------------------------------------
+// Append-only: UPDATE/DELETE blocked by a tracked migration trigger.
+// Redact secrets (passwordHash, tokens, ciphertext fields) before writing
+// beforeData/afterData.
+model AuditLog {
+  id         String       @id @default(uuid()) @db.Uuid
+  branchId   String?      @db.Uuid
+  actorId    String?      @db.Uuid
+  action     String
+  module     String
+  entityType String?
+  entityId   String?
+  outcome    AuditOutcome @default(SUCCESS)
+  requestId  String?
+  beforeData Json?
+  afterData  Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime     @default(now())
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+  actor  User?   @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([branchId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([outcome, createdAt])
+}
+
+model IntegrationConfig {
+  id             String   @id @default(uuid()) @db.Uuid
+  branchId       String?  @db.Uuid
+  provider       String
+  key            String
+  encryptedValue String
+  isActive       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
+  @@unique([branchId, provider, key])
+}
+
+// Annual result (Phase 7 step 7 part 3). One row per student per class and
+// academic year, calculated from the three Semester Final exams with weights
+// 25 / 25 / 50. Attendance marks are shown but are not part of the GPA.
+model AnnualResult {
+  id                String        @id @default(uuid()) @db.Uuid
+  branchId          String        @db.Uuid
+  academicYearId    String        @db.Uuid
+  classId           String        @db.Uuid
+  studentId         String        @db.Uuid
+  sectionId         String?       @db.Uuid
+  gradingScaleId    String?       @db.Uuid
+  totalMarks        Decimal       @db.Decimal(10, 2)
+  gpa               Decimal       @db.Decimal(4, 2)
+  grade             String
+  outcome           ResultOutcome
+  classRank         Int?
+  sectionRank       Int?
+  attendancePercent Decimal?      @db.Decimal(5, 1)
+  attendanceMarks   Int?
+  status            ResultStatus  @default(DRAFT)
+  calculatedAt      DateTime      @default(now())
+  publishedAt       DateTime?
+
+  branch       Branch        @relation(fields: [branchId], references: [id])
+  academicYear AcademicYear  @relation(fields: [academicYearId], references: [id])
+  class        Class         @relation(fields: [classId], references: [id])
+  student      Student       @relation(fields: [studentId], references: [id])
+  section      Section?      @relation(fields: [sectionId], references: [id])
+  gradingScale GradingScale? @relation(fields: [gradingScaleId], references: [id])
+
+  subjects AnnualSubjectResult[]
+
+  @@unique([academicYearId, studentId])
+  @@index([branchId, academicYearId, classId, status])
+  @@index([studentId])
+  @@index([classId])
+  @@index([sectionId])
+  @@index([gradingScaleId])
+}
+
+// One subject of an annual result. components holds each Semester Final the
+// subject was examined in: [{ examId, weight, percent, absent }].
+model AnnualSubjectResult {
+  id             String  @id @default(uuid()) @db.Uuid
+  annualResultId String  @db.Uuid
+  subjectId      String  @db.Uuid
+  isFourth       Boolean @default(false)
+  components     Json
+  weightedMarks  Decimal @db.Decimal(5, 2)
+  grade          String
+  gradePoint     Decimal @db.Decimal(4, 2)
+  failed         Boolean
+
+  annualResult AnnualResult @relation(fields: [annualResultId], references: [id], onDelete: Cascade)
+  subject      Subject      @relation(fields: [subjectId], references: [id])
+
+  @@unique([annualResultId, subjectId])
+  @@index([subjectId])
+}
+
+// A head-of-institution decision to promote a student who did not pass the
+// published annual result (Phase 7 step 7 part 4). Kept apart from
+// AnnualResult so that recalculating the annual result does not lose it.
+// See docs/PROMOTION.md.
+model PromotionDecision {
+  id             String   @id @default(uuid()) @db.Uuid
+  branchId       String   @db.Uuid
+  academicYearId String   @db.Uuid
+  classId        String   @db.Uuid
+  studentId      String   @db.Uuid
+  reason         String
+  decidedById    String?  @db.Uuid
+  decidedAt      DateTime @default(now())
+
+  branch       Branch       @relation(fields: [branchId], references: [id])
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
+  class        Class        @relation(fields: [classId], references: [id])
+  student      Student      @relation(fields: [studentId], references: [id])
+  decidedBy    User?        @relation("PromotionDecidedBy", fields: [decidedById], references: [id])
+
+  @@unique([academicYearId, studentId])
+  @@index([branchId, academicYearId, classId])
+  @@index([studentId])
+  @@index([classId])
+  @@index([decidedById])
+}

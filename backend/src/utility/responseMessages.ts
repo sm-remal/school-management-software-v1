@@ -1,0 +1,26 @@
+const responseMessages = Object.freeze({
+  success: "Request completed successfully",
+  serverRunning: "School Management System server is running",
+  apiAvailable: "API version is available",
+  apiDocumentationAvailable: "API documentation is available",
+  authenticationFailed: "Invalid credentials or account is unavailable",
+  authenticationSucceeded: "Authentication succeeded",
+  permissionDenied: "You do not have permission to perform this action",
+  sessionRefreshed: "Session refreshed",
+  sessionRestored: "Session restored",
+  sessionEnded: "Session ended",
+  sessionInvalid: "Session is invalid or expired",
+  csrfValidationFailed: "CSRF validation failed",
+  serviceAlive: "Service is alive",
+  serviceReady: "Service is ready",
+  serviceNotReady: "Service is not ready",
+  routeNotFound: "The requested route was not found",
+  invalidJson: "Request body contains invalid JSON",
+  payloadTooLarge: "Request payload is too large",
+  corsOriginDenied: "Request origin is not allowed",
+  tooManyRequests: "Too many requests; please try again later",
+  validationFailed: "Request validation failed",
+  internalServerError: "Internal server error",
+});
+
+export { responseMessages };

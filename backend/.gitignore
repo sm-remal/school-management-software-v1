@@ -1,0 +1,18 @@
+# Dependencies and build output
+node_modules
+dist
+/generated/
+
+# Secrets: real environment and bootstrap manifest (examples are tracked)
+.env
+.env.*
+!.env.example
+prisma/bootstrap.json
+
+# Local helper files
+branch_structure.json
+temp_auto_push.bat
+temp_interactive_push.bat
+
+# Runtime file storage (uploads must never be committed)
+/storage/
